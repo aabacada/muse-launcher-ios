@@ -1,0 +1,211 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Unified Global Settings sheet matching upstream `dialog_global_settings.xml`.
+public struct GlobalSettingsView: View {
+    @EnvironmentObject private var state: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var autoApprove: Int = 0
+    @State private var taskBoardEnabled = false
+    @State private var bgKeepAlive = false
+    @State private var includeCredsInBackup = false
+    @State private var showExportSheet = false
+    @State private var exportURL: URL?
+    @State private var showImportPicker = false
+    @State private var showFolderPicker = false
+    @State private var pendingImportAccounts: [Account]?
+    @State private var pendingImportSummary: AccountBackup.ImportSummary?
+    @State private var showImportConfirm = false
+    @State private var checkingUpdate = false
+
+    public init() {}
+
+    public var body: some View {
+        let zh = Strings.isZh(state.languagePref)
+        NavigationStack {
+            Form {
+                Section(header: Text(zh ? "外观与语言" : "Appearance & Language")) {
+                    Picker(zh ? "外观主题" : "Theme", selection: Binding(
+                        get: { state.themeMode },
+                        set: { state.setThemeMode($0) }
+                    )) {
+                        Text(zh ? "跟随系统" : "System").tag("system")
+                        Text(zh ? "日间模式" : "Light").tag("light")
+                        Text(zh ? "夜间模式" : "Dark").tag("dark")
+                    }
+
+                    Picker(zh ? "界面语言" : "Language", selection: Binding(
+                        get: { state.languagePref },
+                        set: { state.setLanguage($0) }
+                    )) {
+                        Text(zh ? "跟随系统" : "System").tag(LocaleHelper.langSystem)
+                        Text("简体中文").tag(LocaleHelper.langZh)
+                        Text("English").tag(LocaleHelper.langEn)
+                    }
+                }
+
+                Section(
+                    header: Text(zh ? "自动化与任务面板" : "Automation & Task Board"),
+                    footer: Text(zh
+                        ? "L0 关闭 / L1 仅当前页 / L2 多账号同步 / L3 全后台保活。后台持续保活默认关闭，开启后在退后台期间使用静音音频通道尽量维持网页运行（会增加耗电）。"
+                        : "L0 Off / L1 Active Tab / L2 Multi-Account / L3 Full Background. Background Keep-Alive is OFF by default and uses a silent audio session to keep tasks running in background (uses more battery).")
+                ) {
+                    Picker(zh ? "自动审批等级" : "Auto-Approve Level", selection: $autoApprove) {
+                        Text("L0 · \(AutoApproveHelper.levelShortName(0, chinese: zh))").tag(0)
+                        Text("L1 · \(AutoApproveHelper.levelShortName(1, chinese: zh))").tag(1)
+                        Text("L2 · \(AutoApproveHelper.levelShortName(2, chinese: zh))").tag(2)
+                        Text("L3 · \(AutoApproveHelper.levelShortName(3, chinese: zh))").tag(3)
+                    }
+                    .onChange(of: autoApprove) { _, val in
+                        state.setAutoApproveLevel(val)
+                    }
+
+                    Toggle(zh ? "启用跨账号主任务面板" : "Enable Cross-Account Task Board", isOn: $taskBoardEnabled)
+                        .onChange(of: taskBoardEnabled) { _, val in
+                            state.setTaskBoardEnabled(val)
+                        }
+
+                    Toggle(zh ? "后台持续保活（可选）" : "Background Keep-Alive (Opt-in)", isOn: $bgKeepAlive)
+                        .onChange(of: bgKeepAlive) { _, val in
+                            state.setBackgroundKeepAlive(val)
+                        }
+                }
+
+                Section(header: Text(zh ? "下载目录" : "Download Folder")) {
+                    HStack {
+                        Text(zh ? "当前非相册文件保存位置" : "Document download folder")
+                        Spacer()
+                        Text(state.store.downloadFolderName ?? "Files / Muse")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Button(zh ? "选择自定义目录" : "Choose Custom Folder") {
+                        showFolderPicker = true
+                    }
+                    if state.store.downloadFolderBookmarkBase64 != nil {
+                        Button(zh ? "恢复默认目录" : "Reset to Default", role: .destructive) {
+                            state.store.downloadFolderBookmarkBase64 = nil
+                            state.store.downloadFolderName = nil
+                        }
+                    }
+                }
+
+                Section(
+                    header: Text(zh ? "账号备份与恢复" : "Backup & Restore"),
+                    footer: Text(zh
+                        ? "默认导出不包含代理账密。导入按 ID 原地更新，避免重复建号。"
+                        : "Exports exclude proxy credentials by default. Imports upsert idempotently by account ID.")
+                ) {
+                    Toggle(zh ? "导出时包含代理账密（敏感）" : "Include proxy credentials on export", isOn: $includeCredsInBackup)
+                    Button {
+                        exportBackup()
+                    } label: {
+                        Label(zh ? "导出账号 JSON 备份" : "Export Accounts JSON", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        showImportPicker = true
+                    } label: {
+                        Label(zh ? "导入账号 JSON 备份" : "Import Accounts JSON", systemImage: "square.and.arrow.down")
+                    }
+                }
+
+                Section(header: Text(zh ? "关于与更新" : "About & Updates")) {
+                    HStack {
+                        Text(zh ? "当前版本" : "Version")
+                        Spacer()
+                        Text("v\(AppUpdateHelper.currentAppVersion())").foregroundColor(.secondary)
+                    }
+                    Button {
+                        Task {
+                            checkingUpdate = true
+                            await state.checkForUpdates(manual: true)
+                            checkingUpdate = false
+                        }
+                    } label: {
+                        HStack {
+                            Text(zh ? "检查更新 (GitHub Releases)" : "Check for Updates")
+                            Spacer()
+                            if checkingUpdate { ProgressView() }
+                        }
+                    }
+                    .disabled(checkingUpdate)
+                }
+            }
+            .navigationTitle(zh ? "全局设置" : "Global Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(zh ? "完成" : "Done") { dismiss() }
+                }
+            }
+            .onAppear {
+                autoApprove = state.store.autoApproveLevel
+                taskBoardEnabled = state.store.taskBoardEnabled
+                bgKeepAlive = state.store.backgroundKeepAliveEnabled
+            }
+            .sheet(isPresented: $showExportSheet) {
+                if let exportURL {
+                    ActivityShareSheet(items: [exportURL])
+                }
+            }
+            .fileImporter(isPresented: $showImportPicker, allowedContentTypes: [.json]) { result in
+                if case .success(let url) = result {
+                    let acc = url.startAccessingSecurityScopedResource()
+                    defer { if acc { url.stopAccessingSecurityScopedResource() } }
+                    if let raw = try? String(contentsOf: url, encoding: .utf8),
+                       let list = AccountBackup.parseImport(raw) {
+                        pendingImportAccounts = list
+                        pendingImportSummary = AccountBackup.summarize(existing: state.accounts, imported: list)
+                        showImportConfirm = true
+                    } else {
+                        state.showToast(zh ? "备份文件无效或已损坏" : "Invalid backup JSON")
+                    }
+                }
+            }
+            .fileImporter(isPresented: $showFolderPicker, allowedContentTypes: [.folder]) { result in
+                if case .success(let url) = result {
+                    let acc = url.startAccessingSecurityScopedResource()
+                    defer { if acc { url.stopAccessingSecurityScopedResource() } }
+                    if let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
+                        state.store.downloadFolderBookmarkBase64 = bookmark.base64EncodedString()
+                        state.store.downloadFolderName = url.lastPathComponent
+                    }
+                }
+            }
+            .alert(isPresented: $showImportConfirm) {
+                let s = pendingImportSummary
+                return Alert(
+                    title: Text(zh ? "确认导入账号备份" : "Confirm Import"),
+                    message: Text(zh
+                        ? "共 \(s?.total ?? 0) 个账号（更新 \(s?.update ?? 0) 个，新增 \(s?.add ?? 0) 个）。"
+                        : "Total \(s?.total ?? 0) accounts (update \(s?.update ?? 0), add \(s?.add ?? 0))."),
+                    primaryButton: .default(Text(zh ? "导入" : "Import")) {
+                        if let list = pendingImportAccounts {
+                            state.store.importAccounts(list)
+                            state.accounts = state.store.accounts
+                            state.showToast(zh ? "备份导入成功" : "Backup imported")
+                        }
+                    },
+                    secondaryButton: .cancel(Text(zh ? "取消" : "Cancel"))
+                )
+            }
+        }
+    }
+
+    private func exportBackup() {
+        guard let json = AccountBackup.exportJson(state.accounts, includeCredentials: includeCredsInBackup) else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("muse_accounts_backup.json")
+        try? Data(json.utf8).write(to: url, options: .atomic)
+        exportURL = url
+        showExportSheet = true
+    }
+}
+
+public struct ActivityShareSheet: UIViewControllerRepresentable {
+    public let items: [Any]
+    public func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    public func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}

@@ -1,0 +1,97 @@
+import Foundation
+import CryptoKit
+
+/// Account metadata model matching upstream Android `Account.java` 1:1.
+public struct Account: Identifiable, Codable, Equatable, Hashable {
+    public let id: Int64
+    public var name: String
+    /// Text avatar: 1–2 chars or emoji, default "m".
+    public var avatar: String
+    /// True when custom image avatar exists at `acct_<id>.png`.
+    public var hasImage: Bool
+    /// Token used to validate URL scheme / shortcut launches.
+    public var shortcutToken: String?
+    /// Proxy URL string; empty means follow system network / VPN / TUN.
+    public var proxy: String
+    /// Searchable tags for sidebar/drawer filtering.
+    public var tags: [String]
+    /// Runtime login state probed from `hatch_sess` cookie (not persisted).
+    public var logged: Bool = false
+
+    public init(
+        id: Int64,
+        name: String,
+        avatar: String = "m",
+        hasImage: Bool = false,
+        shortcutToken: String? = nil,
+        proxy: String = "",
+        tags: [String] = [],
+        logged: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.avatar = avatar
+        self.hasImage = hasImage
+        self.shortcutToken = shortcutToken
+        self.proxy = proxy
+        self.tags = tags
+        self.logged = logged
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, avatar, hasImage, shortcutToken = "shortcut_token", proxy, tags
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        avatar = (try? c.decode(String.self, forKey: .avatar)) ?? "m"
+        hasImage = (try? c.decode(Bool.self, forKey: .hasImage)) ?? false
+        if let tok = try? c.decodeIfPresent(String.self, forKey: .shortcutToken), !tok.isEmpty {
+            shortcutToken = tok
+        } else {
+            shortcutToken = nil
+        }
+        proxy = (try? c.decode(String.self, forKey: .proxy)) ?? ""
+        tags = ((try? c.decode([String].self, forKey: .tags)) ?? []).filter { !$0.isEmpty }
+        logged = false
+    }
+
+    /// Deterministic UUID for iOS 17+ `WKWebsiteDataStore(forIdentifier:)` isolation.
+    public var dataStoreUUID: UUID {
+        Self.dataStoreUUID(forAccountId: id)
+    }
+
+    public static func dataStoreUUID(forAccountId id: Int64) -> UUID {
+        let seed = "com.aabacada.muselauncher.profile.\(id)"
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        var bytes = Array(digest.prefix(16))
+        // Set UUID v5-style version & RFC 4122 variant bits for deterministic stability.
+        bytes[6] = (bytes[6] & 0x0F) | 0x50
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        let uuidTuple: uuid_t = (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        )
+        return UUID(uuid: uuidTuple)
+    }
+
+    /// Dedicated deterministic UUID for the isolated plugin sandbox data store.
+    public static let pluginSandboxDataStoreUUID: UUID = {
+        let seed = "com.aabacada.muselauncher.plugin.sandbox.v1"
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        var bytes = Array(digest.prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        let uuidTuple: uuid_t = (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        )
+        return UUID(uuid: uuidTuple)
+    }()
+}

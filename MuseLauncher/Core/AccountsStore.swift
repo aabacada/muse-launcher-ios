@@ -1,0 +1,383 @@
+import Foundation
+
+/// Minimal key-value store abstraction for pure-Swift testability matching upstream `KeyValueStore.java`.
+public protocol KeyValueStore: AnyObject {
+    func string(forKey key: String) -> String?
+    func int64(forKey key: String) -> Int64?
+    func bool(forKey key: String) -> Bool?
+    func double(forKey key: String) -> Double?
+    func set(_ value: String?, forKey key: String)
+    func set(_ value: Int64, forKey key: String)
+    func set(_ value: Bool, forKey key: String)
+    func set(_ value: Double, forKey key: String)
+    func remove(forKey key: String)
+}
+
+public final class UserDefaultsStore: KeyValueStore {
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public func string(forKey key: String) -> String? { defaults.string(forKey: key) }
+    public func int64(forKey key: String) -> Int64? {
+        defaults.object(forKey: key) == nil ? nil : Int64(defaults.integer(forKey: key))
+    }
+    public func bool(forKey key: String) -> Bool? {
+        defaults.object(forKey: key) == nil ? nil : defaults.bool(forKey: key)
+    }
+    public func double(forKey key: String) -> Double? {
+        defaults.object(forKey: key) == nil ? nil : defaults.double(forKey: key)
+    }
+    public func set(_ value: String?, forKey key: String) {
+        if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+    }
+    public func set(_ value: Int64, forKey key: String) { defaults.set(Int(truncatingIfNeeded: value), forKey: key) }
+    public func set(_ value: Bool, forKey key: String) { defaults.set(value, forKey: key) }
+    public func set(_ value: Double, forKey key: String) { defaults.set(value, forKey: key) }
+    public func remove(forKey key: String) { defaults.removeObject(forKey: key) }
+}
+
+public final class InMemoryKeyValueStore: KeyValueStore {
+    private var storage: [String: Any] = [:]
+    public init() {}
+    public func string(forKey key: String) -> String? { storage[key] as? String }
+    public func int64(forKey key: String) -> Int64? { storage[key] as? Int64 }
+    public func bool(forKey key: String) -> Bool? { storage[key] as? Bool }
+    public func double(forKey key: String) -> Double? { storage[key] as? Double }
+    public func set(_ value: String?, forKey key: String) {
+        if let value { storage[key] = value } else { storage.removeValue(forKey: key) }
+    }
+    public func set(_ value: Int64, forKey key: String) { storage[key] = value }
+    public func set(_ value: Bool, forKey key: String) { storage[key] = value }
+    public func set(_ value: Double, forKey key: String) { storage[key] = value }
+    public func remove(forKey key: String) { storage.removeValue(forKey: key) }
+}
+
+/// Account metadata & global settings store with `list_prev` rolling backup and
+/// `list_corrupt` recovery, matching upstream `AccountsStore.java` 1:1.
+public final class AccountsStore {
+    public enum LoadNotice: Equatable {
+        case recoveredFromBackup
+        case resetAfterCorruption
+    }
+
+    private static let keyList = "accounts.list"
+    private static let keyListPrev = "accounts.list_prev"
+    private static let keyListCorrupt = "accounts.list_corrupt"
+    private static let keyNextId = "accounts.next_id"
+    private static let keyCurrentId = "accounts.current_id"
+    private static let keyFullscreen = "settings.fullscreen"
+    private static let keyThemeMode = "settings.theme_mode" // "system" | "light" | "dark"
+    private static let keyLanguage = "settings.language" // "system" | "zh" | "en"
+    private static let keyAutoApprove = "settings.auto_approve_level"
+    private static let keyTaskBoard = "settings.task_board_enabled"
+    private static let keyBgKeepAlive = "settings.background_keep_alive"
+    private static let keyDownloadBookmark = "settings.download_folder_bookmark"
+    private static let keyDownloadFolderName = "settings.download_folder_name"
+    private static let keyLastUpdateCheck = "settings.last_update_check"
+    private static let keyIgnoredUpdateTag = "settings.ignored_update_tag"
+
+    private let kv: KeyValueStore
+    private let useKeychain: Bool
+    private var loadNotice: LoadNotice?
+
+    public private(set) var accounts: [Account] = []
+    public var currentId: Int64 = 1
+
+    public init(store: KeyValueStore = UserDefaultsStore(), useKeychain: Bool = true) {
+        self.kv = store
+        self.useKeychain = useKeychain
+        load()
+        if accounts.isEmpty {
+            let first = addAccount(name: "Muse 1", avatar: "m", proxy: "")
+            currentId = first.id
+            saveCurrentId()
+        } else if findById(currentId) == nil {
+            currentId = accounts[0].id
+            saveCurrentId()
+        }
+    }
+
+    public func takeLoadNotice() -> LoadNotice? {
+        defer { loadNotice = nil }
+        return loadNotice
+    }
+
+    private func load() {
+        let rawList = kv.string(forKey: Self.keyList)
+        let rawPrev = kv.string(forKey: Self.keyListPrev)
+        if let rawList {
+            if let parsed = AccountJsonCodec.fromJsonOrNull(rawList) {
+                accounts = unsealAll(parsed)
+            } else {
+                kv.set(rawList, forKey: Self.keyListCorrupt)
+                if let rawPrev, let backup = AccountJsonCodec.fromJsonOrNull(rawPrev) {
+                    accounts = unsealAll(backup)
+                    loadNotice = .recoveredFromBackup
+                    saveList()
+                } else {
+                    accounts = []
+                    loadNotice = .resetAfterCorruption
+                }
+            }
+        }
+        let storedCur = kv.int64(forKey: Self.keyCurrentId) ?? (accounts.first?.id ?? 1)
+        currentId = storedCur
+        let maxId = accounts.map(\.id).max() ?? 0
+        let storedNext = kv.int64(forKey: Self.keyNextId) ?? (maxId + 1)
+        if storedNext <= maxId {
+            kv.set(maxId + 1, forKey: Self.keyNextId)
+        }
+    }
+
+    private func unsealAll(_ list: [Account]) -> [Account] {
+        guard useKeychain else { return list }
+        return list.map { a in
+            var copy = a
+            copy.proxy = KeychainProxyCrypto.unseal(accountId: a.id, storedValue: a.proxy)
+            return copy
+        }
+    }
+
+    private func sealAll(_ list: [Account]) -> [Account] {
+        guard useKeychain else { return list }
+        return list.map { a in
+            var copy = a
+            copy.proxy = KeychainProxyCrypto.seal(accountId: a.id, proxy: a.proxy)
+            return copy
+        }
+    }
+
+    private func saveList() {
+        let sealed = sealAll(accounts)
+        guard let encoded = AccountJsonCodec.toJson(sealed) else { return }
+        if let prev = kv.string(forKey: Self.keyList),
+           prev != encoded,
+           AccountJsonCodec.fromJsonOrNull(prev) != nil {
+            kv.set(prev, forKey: Self.keyListPrev)
+        }
+        kv.set(encoded, forKey: Self.keyList)
+    }
+
+    private func saveCurrentId() {
+        kv.set(currentId, forKey: Self.keyCurrentId)
+    }
+
+    public func nextId() -> Int64 {
+        let maxExisting = accounts.map(\.id).max() ?? 0
+        let stored = kv.int64(forKey: Self.keyNextId) ?? (maxExisting + 1)
+        let id = max(stored, maxExisting + 1)
+        kv.set(id + 1, forKey: Self.keyNextId)
+        return id
+    }
+
+    public func findById(_ id: Int64) -> Account? {
+        accounts.first { $0.id == id }
+    }
+
+    public func setCurrentId(_ id: Int64) {
+        currentId = id
+        saveCurrentId()
+    }
+
+    @discardableResult
+    public func addAccount(name: String? = nil, avatar: String = "m", proxy: String = "", tags: [String] = []) -> Account {
+        let id = nextId()
+        let finalName = (name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? name!.trimmingCharacters(in: .whitespacesAndNewlines)
+            : "Muse \(id)"
+        let acct = Account(
+            id: id,
+            name: finalName,
+            avatar: avatar.isEmpty ? "m" : avatar,
+            hasImage: false,
+            shortcutToken: nil,
+            proxy: proxy.trimmingCharacters(in: .whitespacesAndNewlines),
+            tags: tags.filter { !$0.isEmpty }
+        )
+        accounts.append(acct)
+        saveList()
+        return acct
+    }
+
+    public func updateAccount(_ updated: Account) {
+        guard let idx = accounts.firstIndex(where: { $0.id == updated.id }) else { return }
+        accounts[idx] = updated
+        saveList()
+    }
+
+    public func updateLoginState(id: Int64, logged: Bool) {
+        guard let idx = accounts.firstIndex(where: { $0.id == id }) else { return }
+        if accounts[idx].logged != logged {
+            accounts[idx].logged = logged
+        }
+    }
+
+    public func ensureShortcutToken(for id: Int64) -> String {
+        guard let idx = accounts.firstIndex(where: { $0.id == id }) else { return "" }
+        if let existing = accounts[idx].shortcutToken, !existing.isEmpty {
+            return existing
+        }
+        let tok = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        accounts[idx].shortcutToken = tok
+        saveList()
+        return tok
+    }
+
+    @discardableResult
+    public func deleteAccount(id: Int64) -> Bool {
+        guard let idx = accounts.firstIndex(where: { $0.id == id }) else { return false }
+        accounts.remove(at: idx)
+        if useKeychain { KeychainProxyCrypto.delete(accountId: id) }
+        if currentId == id {
+            currentId = accounts.first?.id ?? 0
+            saveCurrentId()
+        }
+        saveList()
+        return true
+    }
+
+    public func moveAccount(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var copy = accounts
+        let moving = source.sorted().map { copy[$0] }
+        for index in source.sorted(by: >) {
+            copy.remove(at: index)
+        }
+        let adjusted = destination - source.filter { $0 < destination }.count
+        let clamped = max(0, min(adjusted, copy.count))
+        copy.insert(contentsOf: moving, at: clamped)
+        accounts = copy
+        saveList()
+    }
+
+    public func reorderAccount(id: Int64, toPosition action: ReorderAction) {
+        guard let idx = accounts.firstIndex(where: { $0.id == id }) else { return }
+        let item = accounts.remove(at: idx)
+        let target: Int
+        switch action {
+        case .up: target = max(0, idx - 1)
+        case .down: target = min(accounts.count, idx + 1)
+        case .top: target = 0
+        case .bottom: target = accounts.count
+        }
+        accounts.insert(item, at: target)
+        saveList()
+    }
+
+    public enum ReorderAction {
+        case up, down, top, bottom
+    }
+
+    /// Idempotent backup import matching upstream Android behavior (updates existing IDs in place, appends new ones).
+    @discardableResult
+    public func importAccounts(_ imported: [Account]) -> AccountBackup.ImportSummary {
+        let summary = AccountBackup.summarize(existing: accounts, imported: imported)
+        var seen = Set<Int64>()
+        for src in imported {
+            if src.id > 0 {
+                if !seen.insert(src.id).inserted { continue }
+                if let idx = accounts.firstIndex(where: { $0.id == src.id }) {
+                    var existing = accounts[idx]
+                    existing.name = src.name
+                    existing.avatar = src.avatar.isEmpty ? existing.avatar : src.avatar
+                    existing.proxy = src.proxy
+                    existing.tags = src.tags
+                    accounts[idx] = existing
+                } else {
+                    let created = Account(
+                        id: src.id,
+                        name: src.name,
+                        avatar: src.avatar.isEmpty ? "m" : src.avatar,
+                        hasImage: false,
+                        shortcutToken: nil,
+                        proxy: src.proxy,
+                        tags: src.tags
+                    )
+                    accounts.append(created)
+                }
+            } else {
+                _ = addAccount(name: src.name, avatar: src.avatar, proxy: src.proxy, tags: src.tags)
+            }
+        }
+        let maxId = accounts.map(\.id).max() ?? 0
+        if (kv.int64(forKey: Self.keyNextId) ?? 0) <= maxId {
+            kv.set(maxId + 1, forKey: Self.keyNextId)
+        }
+        if !accounts.isEmpty && findById(currentId) == nil {
+            currentId = accounts[0].id
+            saveCurrentId()
+        }
+        saveList()
+        return summary
+    }
+
+    public func filteredAccounts(query: String) -> [Account] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return accounts }
+        return accounts.filter { a in
+            a.name.lowercased().contains(q)
+                || a.tags.contains(where: { $0.lowercased().contains(q) })
+        }
+    }
+
+    // MARK: - Global Settings
+
+    public var isFullscreen: Bool {
+        get { kv.bool(forKey: Self.keyFullscreen) ?? false }
+        set { kv.set(newValue, forKey: Self.keyFullscreen) }
+    }
+
+    public var themeMode: String {
+        get { kv.string(forKey: Self.keyThemeMode) ?? "system" }
+        set { kv.set(newValue, forKey: Self.keyThemeMode) }
+    }
+
+    public var languagePref: String {
+        get { LocaleHelper.normalize(kv.string(forKey: Self.keyLanguage)) }
+        set { kv.set(LocaleHelper.normalize(newValue), forKey: Self.keyLanguage) }
+    }
+
+    public var autoApproveLevel: Int {
+        get { AutoApproveHelper.clampLevel(Int(kv.int64(forKey: Self.keyAutoApprove) ?? 0)) }
+        set { kv.set(Int64(AutoApproveHelper.clampLevel(newValue)), forKey: Self.keyAutoApprove) }
+    }
+
+    public var taskBoardEnabled: Bool {
+        get { kv.bool(forKey: Self.keyTaskBoard) ?? false }
+        set { kv.set(newValue, forKey: Self.keyTaskBoard) }
+    }
+
+    public var backgroundKeepAliveEnabled: Bool {
+        get { kv.bool(forKey: Self.keyBgKeepAlive) ?? false }
+        set { kv.set(newValue, forKey: Self.keyBgKeepAlive) }
+    }
+
+    public var downloadFolderBookmarkBase64: String? {
+        get { kv.string(forKey: Self.keyDownloadBookmark) }
+        set { kv.set(newValue, forKey: Self.keyDownloadBookmark) }
+    }
+
+    public var downloadFolderName: String? {
+        get { kv.string(forKey: Self.keyDownloadFolderName) }
+        set { kv.set(newValue, forKey: Self.keyDownloadFolderName) }
+    }
+
+    public var lastUpdateCheckTimestamp: TimeInterval {
+        get { kv.double(forKey: Self.keyLastUpdateCheck) ?? 0 }
+        set { kv.set(newValue, forKey: Self.keyLastUpdateCheck) }
+    }
+
+    public var ignoredUpdateTag: String? {
+        get { kv.string(forKey: Self.keyIgnoredUpdateTag) }
+        set { kv.set(newValue, forKey: Self.keyIgnoredUpdateTag) }
+    }
+
+    public static func appSupportDirectory() -> URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = base.appendingPathComponent("MuseLauncher", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+}

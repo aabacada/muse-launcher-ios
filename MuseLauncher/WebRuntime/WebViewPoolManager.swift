@@ -1,0 +1,518 @@
+import Foundation
+import WebKit
+import UIKit
+import Network
+
+/// Isolated per-account `WKWebView` pool manager enforcing:
+/// - `WKWebsiteDataStore(forIdentifier:)` hard isolation per account
+/// - `WKWebsiteDataStore.proxyConfigurations` applied strictly BEFORE creating `WKWebView`
+/// - Recreates `WKWebView` cleanly if an account's proxy configuration changes
+/// - LRU eviction cap (`ResourcePolicy.recommendedWebViewCapacity()`)
+/// - Login status detection via `hatch_sess` cookie
+/// - Theme, language, auto-approve, task probe, and merged-pool JS bridges
+@MainActor
+public final class WebViewPoolManager: NSObject, ObservableObject {
+    public final class Entry {
+        public let accountId: Int64
+        public let proxySignature: String
+        public let webView: WKWebView
+        public let dataStore: WKWebsiteDataStore
+        public var currentURL: String = MuseUrlHelper.startURL
+        public var estimatedProgress: Double = 0
+        public var isExternalPage: Bool = false
+
+        init(accountId: Int64, proxySignature: String, webView: WKWebView, dataStore: WKWebsiteDataStore) {
+            self.accountId = accountId
+            self.proxySignature = proxySignature
+            self.webView = webView
+            self.dataStore = dataStore
+        }
+    }
+
+    private final class ScriptHandlerProxy: NSObject, WKScriptMessageHandler {
+        weak var owner: WebViewPoolManager?
+        let accountId: Int64
+        let channel: String
+
+        init(owner: WebViewPoolManager, accountId: Int64, channel: String) {
+            self.owner = owner
+            self.accountId = accountId
+            self.channel = channel
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            owner?.handleScriptMessage(accountId: accountId, channel: channel, body: message.body)
+        }
+    }
+
+    private let registry: LruAccountRegistry<Entry>
+    private var progressObservations: [Int64: NSKeyValueObservation] = [:]
+    private var urlObservations: [Int64: NSKeyValueObservation] = [:]
+    private var activeMediaStreams: [String: (token: String, accountId: Int64, tempURL: URL, handle: FileHandle?, kind: String, name: String)] = [:]
+    private var collectedHandoffFiles: [String: [URL]] = [:]
+    private var pendingRevealCallbacks: [String: () -> Void] = [:]
+    private var backgroundEvictTask: DispatchWorkItem?
+
+    public weak var appState: AppState?
+
+    public override init() {
+        let cap = ResourcePolicy.recommendedWebViewCapacity()
+        self.registry = LruAccountRegistry<Entry>(maxAlive: cap)
+        super.init()
+    }
+
+    public func webView(for account: Account, initialURL: String? = nil) -> WKWebView {
+        let proxySig = account.proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing = registry.get(account.id), existing.proxySignature == proxySig {
+            if let initialURL, let u = URL(string: initialURL), existing.webView.url?.absoluteString != initialURL {
+                existing.webView.load(URLRequest(url: u))
+            }
+            return existing.webView
+        }
+
+        // Proxy changed or first creation -> tear down stale instance first.
+        if registry.contains(account.id) {
+            destroyWebView(forAccountId: account.id)
+        }
+
+        let entry = buildEntry(for: account, proxySignature: proxySig, initialURL: initialURL ?? MuseUrlHelper.startURL)
+        let evicted = registry.touchAndEvict(account.id, entry)
+        for id in evicted where !shouldProtectInactive(accountId: id) {
+            destroyWebView(forAccountId: id)
+        }
+        return entry.webView
+    }
+
+    public func existingWebView(forAccountId id: Int64) -> WKWebView? {
+        registry.peek(id)?.webView
+    }
+
+    public func destroyWebView(forAccountId id: Int64) {
+        progressObservations.removeValue(forKey: id)?.invalidate()
+        urlObservations.removeValue(forKey: id)?.invalidate()
+        guard let entry = registry.remove(id) else { return }
+        let ucc = entry.webView.configuration.userContentController
+        ucc.removeScriptMessageHandler(forName: "MuseDownload")
+        ucc.removeScriptMessageHandler(forName: "MuseTask")
+        ucc.removeScriptMessageHandler(forName: "MusePool")
+        ucc.removeScriptMessageHandler(forName: "MuseFuelNative")
+        entry.webView.stopLoading()
+        entry.webView.navigationDelegate = nil
+        entry.webView.uiDelegate = nil
+    }
+
+    public func wipeDataStore(forAccountId id: Int64) async {
+        destroyWebView(forAccountId: id)
+        let uuid = Account.dataStoreUUID(forAccountId: id)
+        try? await WKWebsiteDataStore.remove(forIdentifier: uuid)
+    }
+
+    public func reloadAccount(id: Int64) {
+        guard let entry = registry.peek(id) else { return }
+        entry.webView.reload()
+    }
+
+    public func navigateToMuse(accountId: Int64) {
+        guard let entry = registry.peek(accountId) else { return }
+        let wv = entry.webView
+        let list = wv.backForwardList.backList.map { $0.url.absoluteString }
+        let step = MuseUrlHelper.findLastMuseHistoryStep(list + [wv.url?.absoluteString ?? ""], currentIndex: list.count)
+        if step < 0, let target = wv.backForwardList.item(at: step) {
+            wv.go(to: target)
+        } else if let url = URL(string: MuseUrlHelper.startURL) {
+            wv.load(URLRequest(url: url))
+        }
+    }
+
+    public func cancelDownloadToken(_ token: String) {
+        let js = "window.__museCancelledDownloads&&window.__museCancelledDownloads.add(\(ScriptResources.jsonQuote(token)));"
+        for entry in registry.snapshot().values {
+            entry.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    public func syncThemeToAll(isDark: Bool) {
+        let script = ThemeCookieHelper.buildDomThemeSyncScript(dark: isDark)
+        let cookieValue = isDark ? "dark" : "light"
+        for entry in registry.snapshot().values {
+            entry.dataStore.httpCookieStore.getAllCookies { cookies in
+                let existing = cookies.first(where: { $0.name == "theme" })?.value
+                let raw = ThemeCookieHelper.buildThemeCookieHeader(existingCookies: existing.map { "theme=\($0)" }, dark: isDark)
+                _ = raw // Kept for header parity; DOM cookie update executes directly below.
+                _ = cookieValue
+                DispatchQueue.main.async {
+                    entry.webView.evaluateJavaScript(script, completionHandler: nil)
+                }
+            }
+        }
+    }
+
+    public func syncAutoApproveToAll(level: Int) {
+        let script = AutoApproveHelper.buildSyncScript(level: level)
+        for (id, entry) in registry.snapshot() {
+            if level == AutoApproveHelper.levelForeground && id != appState?.store.currentId {
+                entry.webView.evaluateJavaScript(AutoApproveHelper.buildStopScript(), completionHandler: nil)
+            } else {
+                entry.webView.evaluateJavaScript(script, completionHandler: nil)
+            }
+        }
+    }
+
+    public func syncTaskProbeToAll(enabled: Bool) {
+        let script = TaskProbeHelper.buildSyncScript(enabled: enabled)
+        for entry in registry.snapshot().values {
+            entry.webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+    }
+
+    public func injectScripts(into webView: WKWebView, accountId: Int64) {
+        guard let appState else { return }
+        webView.evaluateJavaScript(ThemeCookieHelper.buildDomThemeSyncScript(dark: appState.effectiveIsDark), completionHandler: nil)
+
+        let level = appState.store.autoApproveLevel
+        if level > 0 {
+            let allowHere = level >= AutoApproveHelper.levelMultiAccount || accountId == appState.store.currentId
+            if allowHere {
+                webView.evaluateJavaScript(AutoApproveHelper.buildSyncScript(level: level), completionHandler: nil)
+            }
+        }
+
+        if appState.store.taskBoardEnabled {
+            webView.evaluateJavaScript(TaskProbeHelper.buildStartScript(), completionHandler: nil)
+        }
+
+        if let pool = appState.activeMergedPool, pool.memberAccountIds.contains(accountId) {
+            let early = MergedPoolBridgeHelper.buildEarlyNetworkSpyScript()
+            let start = MergedPoolBridgeHelper.buildStartBridgeScript(poolId: pool.id, poolName: pool.name, accountId: accountId)
+            webView.evaluateJavaScript(early, completionHandler: nil)
+            webView.evaluateJavaScript(start, completionHandler: nil)
+        }
+    }
+
+    public func checkLoginStatus(accountId: Int64) {
+        guard let entry = registry.peek(accountId) else { return }
+        entry.dataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+            let logged = cookies.contains { c in
+                c.name == MuseUrlHelper.loginCookieName
+                    && c.domain.lowercased().contains("muse.ai")
+                    && !c.value.isEmpty
+            }
+            DispatchQueue.main.async {
+                self?.appState?.updateLoginState(accountId: accountId, logged: logged)
+            }
+        }
+    }
+
+    public func scheduleBackgroundEviction() {
+        backgroundEvictTask?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let cur = self.appState?.store.currentId
+            for id in self.registry.snapshot().keys where id != cur && !self.shouldProtectInactive(accountId: id) {
+                self.destroyWebView(forAccountId: id)
+            }
+            AvatarStore.shared.clearMemoryCache()
+        }
+        backgroundEvictTask = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + ResourcePolicy.backgroundEvictDelaySeconds, execute: item)
+    }
+
+    public func cancelBackgroundEviction() {
+        backgroundEvictTask?.cancel()
+        backgroundEvictTask = nil
+    }
+
+    public func handleMemoryWarning() {
+        let cur = appState?.store.currentId
+        for id in registry.snapshot().keys where id != cur && !shouldProtectInactive(accountId: id) {
+            destroyWebView(forAccountId: id)
+        }
+        AvatarStore.shared.clearMemoryCache()
+    }
+
+    private func shouldProtectInactive(accountId: Int64) -> Bool {
+        guard let appState else { return false }
+        if appState.store.autoApproveLevel >= AutoApproveHelper.levelFullBackground { return true }
+        if appState.activeFuelAccountId == accountId { return true }
+        if appState.downloadManager.bannerDownload != nil && appState.store.currentId == accountId { return true }
+        return false
+    }
+
+    // MARK: - Construction
+
+    private func buildEntry(for account: Account, proxySignature: String, initialURL: String) -> Entry {
+        let dataStore = WKWebsiteDataStore(forIdentifier: account.dataStoreUUID)
+        if let proxyCfg = ProxyHelper.makeProxyConfiguration(from: proxySignature) {
+            dataStore.proxyConfigurations = [proxyCfg]
+        } else {
+            dataStore.proxyConfigurations = []
+        }
+
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = dataStore
+        cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.defaultWebpagePreferences.allowsContentJavaScript = true
+
+        let ucc = WKUserContentController()
+        let lang = LocaleHelper.navigatorLanguage(pref: appState?.store.languagePref)
+        ucc.addUserScript(WKUserScript(
+            source: WebViewBridgeShims.accountBridgeShimScript(navigatorLanguage: lang),
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: false
+        ))
+        let earlySpy = MergedPoolBridgeHelper.buildEarlyNetworkSpyScript()
+        if !earlySpy.isEmpty {
+            ucc.addUserScript(WKUserScript(source: earlySpy, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+
+        ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseDownload"), name: "MuseDownload")
+        ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseTask"), name: "MuseTask")
+        ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MusePool"), name: "MusePool")
+        ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseFuelNative"), name: "MuseFuelNative")
+        cfg.userContentController = ucc
+
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.isOpaque = true
+        wv.backgroundColor = appState?.effectiveIsDark == true ? UIColor(red: 0.07, green: 0.075, blue: 0.086, alpha: 1) : UIColor(red: 0.988, green: 0.988, blue: 0.988, alpha: 1)
+        wv.allowsBackForwardNavigationGestures = true
+        // Clean desktop-friendly Safari UA avoiding forced app-store redirects.
+        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        wv.navigationDelegate = self
+        wv.uiDelegate = self
+        wv.tag = Int(account.id)
+
+        let entry = Entry(accountId: account.id, proxySignature: proxySignature, webView: wv, dataStore: dataStore)
+
+        progressObservations[account.id] = wv.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
+            guard let self else { return }
+            let accId = Int64(view.tag)
+            DispatchQueue.main.async {
+                if accId == self.appState?.store.currentId {
+                    self.appState?.pageProgress = view.estimatedProgress
+                }
+            }
+        }
+        urlObservations[account.id] = wv.observe(\.url, options: [.new]) { [weak self] view, _ in
+            guard let self else { return }
+            let accId = Int64(view.tag)
+            let urlStr = view.url?.absoluteString ?? ""
+            DispatchQueue.main.async {
+                let ext = MuseUrlHelper.isExternalPage(urlStr)
+                if let e = self.registry.peek(accId) {
+                    e.currentURL = urlStr
+                    e.isExternalPage = ext
+                }
+                if accId == self.appState?.store.currentId {
+                    self.appState?.isExternalPage = ext
+                    self.appState?.currentURL = urlStr
+                }
+            }
+        }
+
+        if let u = URL(string: initialURL) {
+            var req = URLRequest(url: u)
+            req.setValue(LocaleHelper.acceptLanguageHeader(pref: appState?.store.languagePref), forHTTPHeaderField: "Accept-Language")
+            wv.load(req)
+        }
+        return entry
+    }
+
+    // MARK: - Bridge Message Dispatch
+
+    private func handleScriptMessage(accountId: Int64, channel: String, body: Any) {
+        guard let dict = body as? [String: Any], let appState else { return }
+        switch channel {
+        case "MuseDownload":
+            let method = (dict["method"] as? String) ?? ""
+            let token = (dict["token"] as? String) ?? ""
+            switch method {
+            case "onBegin":
+                let ct = (dict["contentType"] as? String) ?? ""
+                let len = Int64((dict["length"] as? Double) ?? 0)
+                appState.downloadManager.beginWebDownload(token: token, suggestedName: nil, contentType: ct, length: len)
+            case "onChunk":
+                let chunk = (dict["chunk"] as? String) ?? ""
+                appState.downloadManager.appendChunk(token: token, base64: chunk)
+            case "onEnd":
+                appState.downloadManager.finishDownload(token: token, customFolderBookmarkBase64: appState.store.downloadFolderBookmarkBase64)
+            case "onFetchFailed":
+                let reason = (dict["reason"] as? String) ?? "Download failed"
+                appState.downloadManager.failDownload(token: token, message: reason)
+            default:
+                break
+            }
+
+        case "MuseTask":
+            guard appState.store.taskBoardEnabled,
+                  let json = dict["json"] as? String,
+                  let ev = TaskBoardStore.parseEventJSON(json) else { return }
+            let changed = appState.taskBoard.reportEvent(
+                accountId: accountId,
+                type: ev.type,
+                url: ev.url,
+                title: ev.title,
+                summary: ev.summary
+            )
+            if changed { appState.refreshTasks() }
+
+        case "MusePool":
+            let method = (dict["method"] as? String) ?? ""
+            switch method {
+            case "onPoolEvent":
+                if let json = dict["json"] as? String, let ev = MergedPoolBridgeHelper.parsePoolEvent(json) {
+                    appState.handlePoolEvent(accountId: accountId, event: ev)
+                }
+            case "onMediaBegin":
+                let token = (dict["token"] as? String) ?? ""
+                let kind = (dict["kind"] as? String) ?? "file"
+                let name = (dict["fileName"] as? String) ?? "media.bin"
+                let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("handoff_\(token)_\(UUID().uuidString.prefix(6))_\(name)")
+                FileManager.default.createFile(atPath: tempURL.path, contents: nil)
+                let h = try? FileHandle(forWritingTo: tempURL)
+                activeMediaStreams[token] = (token, accountId, tempURL, h, kind, name)
+            case "onMediaChunk":
+                let token = (dict["token"] as? String) ?? ""
+                if let s = activeMediaStreams[token], let b64 = dict["chunk"] as? String,
+                   let data = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) {
+                    s.handle?.write(data)
+                }
+            case "onMediaEnd":
+                let token = (dict["token"] as? String) ?? ""
+                if let s = activeMediaStreams.removeValue(forKey: token) {
+                    try? s.handle?.close()
+                    if (dict["ok"] as? Bool) == true {
+                        collectedHandoffFiles[token, default: []].append(s.tempURL)
+                    } else {
+                        try? FileManager.default.removeItem(at: s.tempURL)
+                    }
+                }
+            case "onHandoffStreamConsumed":
+                let token = (dict["token"] as? String) ?? ""
+                if let consumed = LocalLoopbackServer.shared.removeEphemeralMedia(token: token) {
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3.0) {
+                        _ = MergedPoolStore.deleteTempMediaFiles(consumed)
+                    }
+                }
+            case "onHandoffRevealReady":
+                let tok = (dict["revealToken"] as? String) ?? ""
+                pendingRevealCallbacks.removeValue(forKey: tok)?()
+            default:
+                break
+            }
+
+        case "MuseFuelNative":
+            if let json = dict["json"] as? String {
+                appState.onFuelEvent?(accountId, json)
+            }
+        default:
+            break
+        }
+    }
+
+    public func takeCollectedHandoffFiles(token: String) -> [URL] {
+        collectedHandoffFiles.removeValue(forKey: token) ?? []
+    }
+}
+
+extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let accId = Int64(webView.tag)
+        injectScripts(into: webView, accountId: accId)
+        checkLoginStatus(accountId: accId)
+        if let url = webView.url?.absoluteString {
+            if let pool = appState?.activeMergedPool, pool.memberAccountIds.contains(accId), MuseUrlHelper.isMusePage(url) {
+                let title = webView.title ?? ""
+                appState?.mergedPools.upsertThread(poolId: pool.id, path: url, title: title, ownerAccountId: accId)
+            }
+        }
+    }
+
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        if MuseUrlHelper.isWebViewInternalScheme(url.scheme) {
+            if navigationAction.shouldPerformDownload {
+                decisionHandler(.download)
+            } else {
+                decisionHandler(.allow)
+            }
+        } else {
+            UIApplication.shared.open(url)
+            decisionHandler(.cancel)
+        }
+    }
+
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if navigationResponse.canShowMIMEType {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.download)
+        }
+    }
+
+    public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
+            webView.load(URLRequest(url: url))
+        }
+        return nil
+    }
+
+    public func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let originStr = "\(origin.protocol)://\(origin.host)"
+        if MuseUrlHelper.isTrustedWebPermissionOrigin(originStr) {
+            decisionHandler(.grant)
+        } else {
+            decisionHandler(.prompt)
+        }
+    }
+
+    public func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo, completionHandler: @escaping (UIContextMenuConfiguration?) -> Void) {
+        guard let url = elementInfo.linkURL else {
+            completionHandler(nil)
+            return
+        }
+        let lower = url.pathExtension.lowercased()
+        let isMedia = ["png","jpg","jpeg","webp","gif","mp4","mov"].contains(lower)
+        guard isMedia else {
+            completionHandler(nil)
+            return
+        }
+        let accId = Int64(webView.tag)
+        let proxy = appState?.store.findById(accId)?.proxy
+        let config = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            let save = UIAction(title: Strings.t("保存媒体", "Save Media", langPref: self.appState?.store.languagePref ?? "system"), image: UIImage(systemName: "square.and.arrow.down")) { _ in
+                self.appState?.downloadManager.downloadDirectURL(url, proxy: proxy, customFolderBookmarkBase64: nil)
+            }
+            let copy = UIAction(title: Strings.t("复制链接", "Copy Link", langPref: self.appState?.store.languagePref ?? "system"), image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.string = url.absoluteString
+            }
+            return UIMenu(title: "", children: [save, copy])
+        }
+        completionHandler(config)
+    }
+
+    // MARK: - WKDownloadDelegate
+
+    public func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("wkdl_\(UUID().uuidString.prefix(8))_\(suggestedFilename)")
+        completionHandler(tempURL)
+    }
+
+    public func downloadDidFinish(_ download: WKDownload) {
+        if let url = download.originalRequest?.url {
+            let proxy = appState?.currentAccount?.proxy
+            appState?.downloadManager.downloadDirectURL(url, proxy: proxy, customFolderBookmarkBase64: appState?.store.downloadFolderBookmarkBase64)
+        }
+    }
+}

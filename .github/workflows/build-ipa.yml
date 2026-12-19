@@ -1,0 +1,166 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          echo "=== Installed Xcode versions ==="
+          ls -d /Applications/Xcode*.app || true
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run unit tests on available iPhone simulator
+        run: |
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          for runtime, devices in sorted(data.get("devices", {}).items(), reverse=True):
+              if "iOS" not in runtime: continue
+              for d in devices:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      print(d["udid"])
+                      sys.exit(0)
+          ')
+          echo "Selected Simulator UDID: $SIM_ID"
+          if [ -z "$SIM_ID" ]; then
+            echo "No iPhone simulator found; skipping unit test run."
+            exit 0
+          fi
+          xcodebuild test \
+            -project MuseLauncher.xcodeproj \
+            -scheme MuseLauncher \
+            -destination "id=$SIM_ID" \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=YES
+
+      - name: Resolve version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/}"
+          else
+            RAW=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
+            VER="v${RAW:-1.0.0}"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $VER"
+
+      - name: Build unsigned Release app for iOS device
+        run: |
+          rm -rf build_out
+          xcodebuild build \
+            -project MuseLauncher.xcodeproj \
+            -scheme MuseLauncher \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build_out/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
+      - name: Package unsigned IPA
+        id: pkg
+        run: |
+          APP_PATH="build_out/DerivedData/Build/Products/Release-iphoneos/MuseLauncher.app"
+          test -d "$APP_PATH"
+          mkdir -p build_out/Payload
+          cp -R "$APP_PATH" build_out/Payload/
+          IPA_NAME="MuseLauncher-${{ steps.ver.outputs.version }}-unsigned.ipa"
+          (cd build_out && zip -qry "$IPA_NAME" Payload)
+          shasum -a 256 "build_out/$IPA_NAME" > "build_out/${IPA_NAME}.sha256"
+          ls -lh "build_out/$IPA_NAME" "build_out/${IPA_NAME}.sha256"
+          echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Optional ad-hoc / certificate signing (when Secrets are configured)
+        env:
+          P12_BASE64: ${{ secrets.P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          PROVISIONING_PROFILE_BASE64: ${{ secrets.PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          if [ -z "$P12_BASE64" ] || [ -z "$P12_PASSWORD" ] || [ -z "$PROVISIONING_PROFILE_BASE64" ]; then
+            echo "Signing secrets not configured; keeping unsigned IPA only."
+            exit 0
+          fi
+          echo "Signing secrets detected; building signed IPA..."
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PWD="$(openssl rand -hex 16)"
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          echo "$PROVISIONING_PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
+          security create-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PWD" "$KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$RUNNER_TEMP/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/"
+          UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<< $(security cms -D -i "$RUNNER_TEMP/profile.mobileprovision"))
+          TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' /dev/stdin <<< $(security cms -D -i "$RUNNER_TEMP/profile.mobileprovision"))
+          xcodebuild archive \
+            -project MuseLauncher.xcodeproj \
+            -scheme MuseLauncher \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build_out/MuseLauncher.xcarchive \
+            DEVELOPMENT_TEAM="$TEAM" \
+            PROVISIONING_PROFILE_SPECIFIER="$UUID" \
+            CODE_SIGN_STYLE=Manual
+          cat > build_out/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>ad-hoc</string>
+            <key>signingStyle</key><string>manual</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath build_out/MuseLauncher.xcarchive \
+            -exportPath build_out/signed \
+            -exportOptionsPlist build_out/ExportOptions.plist
+          SIGNED_IPA="build_out/MuseLauncher-${{ steps.ver.outputs.version }}-signed.ipa"
+          mv build_out/signed/*.ipa "$SIGNED_IPA"
+          shasum -a 256 "$SIGNED_IPA" > "${SIGNED_IPA}.sha256"
+
+      - name: Upload IPA artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MuseLauncher-${{ steps.ver.outputs.version }}-ipa
+          path: |
+            build_out/*.ipa
+            build_out/*.sha256
+
+      - name: Publish GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build_out/*.ipa
+            build_out/*.sha256
+          generate_release_notes: true

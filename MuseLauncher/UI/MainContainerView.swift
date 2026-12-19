@@ -1,0 +1,464 @@
+import SwiftUI
+
+/// High-fidelity main container matching upstream Android layout:
+/// collapsible left avatar rail + slide-out drawer + full-height WKWebView +
+/// merged pool top bar + floating "Back to Muse" button + download banner.
+public struct MainContainerView: View {
+    @EnvironmentObject private var state: AppState
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var fabOffset: CGSize = .zero
+    @GestureState private var fabDrag: CGSize = .zero
+
+    public init() {}
+
+    public var body: some View {
+        let p = state.palette
+        ZStack(alignment: .leading) {
+            HStack(spacing: 0) {
+                if !state.isFullscreen {
+                    leftRail(palette: p)
+                }
+
+                VStack(spacing: 0) {
+                    if state.pageProgress > 0.01 && state.pageProgress < 0.99 {
+                        ProgressView(value: state.pageProgress)
+                            .progressViewStyle(.linear)
+                            .tint(p.blue)
+                            .frame(height: 2)
+                    }
+
+                    if let pool = state.activeMergedPool {
+                        mergedPoolTopBar(pool: pool, palette: p)
+                    }
+
+                    ZStack {
+                        if let acct = state.currentAccount {
+                            let wv = state.webViewPool.webView(for: acct)
+                            AccountWebViewContainer(webView: wv)
+                                .ignoresSafeArea(edges: .bottom)
+                        } else {
+                            p.chatBg
+                        }
+
+                        // Subtle left-edge swipe trigger to exit fullscreen or open drawer
+                        HStack {
+                            Color.clear
+                                .frame(width: 14)
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture(minimumDistance: 20)
+                                        .onEnded { val in
+                                            if val.translation.width > 45 {
+                                                if state.isFullscreen {
+                                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                                        state.toggleFullscreen()
+                                                    }
+                                                } else {
+                                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                                                        state.isDrawerOpen = true
+                                                    }
+                                                }
+                                            }
+                                        }
+                                )
+                            Spacer()
+                        }
+
+                        // Floating draggable "Return to Muse" button when on external web page
+                        if state.isExternalPage {
+                            VStack {
+                                Spacer()
+                                HStack {
+                                    Spacer()
+                                    returnToMuseButton(palette: p)
+                                        .offset(x: fabOffset.width + fabDrag.width, y: fabOffset.height + fabDrag.height)
+                                        .gesture(
+                                            DragGesture()
+                                                .updating($fabDrag) { value, dragState, _ in
+                                                    dragState = value.translation
+                                                }
+                                                .onEnded { value in
+                                                    fabOffset.width += value.translation.width
+                                                    fabOffset.height += value.translation.height
+                                                }
+                                        )
+                                        .padding(.trailing, 16)
+                                        .padding(.bottom, 28)
+                                }
+                            }
+                        }
+
+                        // Floating download progress / saved banner
+                        if let dl = state.downloadManager.bannerDownload {
+                            VStack {
+                                downloadBanner(dl: dl, palette: p)
+                                    .padding(.horizontal, 12)
+                                    .padding(.top, 10)
+                                Spacer()
+                            }
+                        }
+
+                        // Toast banner
+                        if let msg = state.toastMessage {
+                            VStack {
+                                Spacer()
+                                Text(msg)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 9)
+                                    .background(Capsule().fill(Color.black.opacity(0.82)))
+                                    .padding(.bottom, 24)
+                            }
+                            .transition(.opacity)
+                        }
+                    }
+                }
+            }
+            .background(p.chatBg)
+
+            // Slide-out drawer overlay
+            if state.isDrawerOpen {
+                Color.black.opacity(0.36)
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) {
+                            state.isDrawerOpen = false
+                        }
+                    }
+                AccountDrawerView()
+                    .frame(width: min(UIScreen.main.bounds.width * 0.82, 320))
+                    .transition(.move(edge: .leading))
+            }
+        }
+        .preferredColorScheme(state.effectiveIsDark ? .dark : .light)
+        .onAppear {
+            state.systemColorScheme = colorScheme
+        }
+        .onChange(of: colorScheme) { _, newValue in
+            state.systemColorScheme = newValue
+            if state.themeMode == "system" {
+                state.webViewPool.syncThemeToAll(isDark: newValue == .dark)
+            }
+        }
+        .sheet(item: $state.editingAccount) { acct in
+            AccountConfigView(account: acct)
+                .environmentObject(state)
+        }
+        .sheet(isPresented: $state.showGlobalSettings) {
+            GlobalSettingsView().environmentObject(state)
+        }
+        .sheet(isPresented: $state.showTaskBoard) {
+            TaskBoardSheetView().environmentObject(state)
+        }
+        .sheet(isPresented: $state.showMergedPoolConfig) {
+            MergedPoolConfigView(existing: state.editingPool).environmentObject(state)
+        }
+        .sheet(isPresented: $state.showPoolThreads) {
+            if let pool = state.activeMergedPool {
+                MergedPoolThreadsSheet(pool: pool).environmentObject(state)
+            }
+        }
+        .sheet(isPresented: $state.showSharedSpaces) {
+            SharedSpaceView().environmentObject(state)
+        }
+        .sheet(isPresented: $state.showWorkflows) {
+            WorkflowView().environmentObject(state)
+        }
+        .sheet(isPresented: $state.showPlugins) {
+            PluginsView().environmentObject(state)
+        }
+        .fullScreenCover(item: $state.activePlugin) { plugin in
+            PluginHostView(plugin: plugin).environmentObject(state)
+        }
+        .alert(isPresented: $state.showUpdateAlert) {
+            let info = state.pendingUpdate
+            return Alert(
+                title: Text(Strings.t("发现新版本 \(info?.tagName ?? "")", "Update Available \(info?.tagName ?? "")", langPref: state.languagePref)),
+                message: Text(info?.notes ?? ""),
+                primaryButton: .default(Text(Strings.t("前往下载", "Download", langPref: state.languagePref))) {
+                    if let urlStr = info?.ipaURL.isEmpty == false ? info?.ipaURL : info?.htmlURL,
+                       let u = URL(string: urlStr) {
+                        UIApplication.shared.open(u)
+                    }
+                },
+                secondaryButton: .cancel(Text(Strings.t("暂不更新", "Later", langPref: state.languagePref))) {
+                    if let tag = info?.tagName { state.store.ignoredUpdateTag = tag }
+                }
+            )
+        }
+        .alert(isPresented: Binding(
+            get: { state.balanceConfirmPoolId != nil },
+            set: { if !$0 { state.balanceConfirmPoolId = nil } }
+        )) {
+            let poolId = state.balanceConfirmPoolId ?? ""
+            return Alert(
+                title: Text(Strings.t("周额已全部耗尽", "All Weekly Quotas Exhausted", langPref: state.languagePref)),
+                message: Text(Strings.t("联合工作组内所有账号周额已用完。是否确认切换至付费余额模式继续？", "All members have exhausted weekly quotas. Switch to paid balance mode?", langPref: state.languagePref)),
+                primaryButton: .default(Text(Strings.t("确认使用余额", "Use Balance", langPref: state.languagePref))) {
+                    state.mergedPools.confirmBalanceMode(poolId: poolId, confirmed: true)
+                    let decision = state.mergedPools.evaluateQuotaAction(poolId: poolId, currentAccountId: state.currentAccountId)
+                    if let target = decision.targetAccountId {
+                        state.switchAccount(id: target)
+                    }
+                    state.refreshPools()
+                    state.balanceConfirmPoolId = nil
+                },
+                secondaryButton: .cancel(Text(Strings.t("取消", "Cancel", langPref: state.languagePref))) {
+                    state.balanceConfirmPoolId = nil
+                }
+            )
+        }
+    }
+
+    private func leftRail(palette p: ThemePalette) -> some View {
+        VStack(spacing: 10) {
+            // Drawer button
+            Button {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
+                    state.isDrawerOpen = true
+                }
+            } label: {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(p.iconPrimary)
+                    .frame(width: 36, height: 36)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(p.cardBg))
+            }
+
+            Divider().background(p.line).padding(.horizontal, 8)
+
+            // Scrollable account avatars
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 10) {
+                    ForEach(state.accounts) { acct in
+                        let active = acct.id == state.currentAccountId && state.activeMergedPoolId == nil
+                        Button {
+                            state.exitMergedPool()
+                            state.switchAccount(id: acct.id)
+                        } label: {
+                            HStack(spacing: 0) {
+                                Capsule()
+                                    .fill(active ? p.blue : .clear)
+                                    .frame(width: 3, height: 22)
+                                Spacer(minLength: 2)
+                                AvatarBadgeView(account: acct, size: 36, palette: p)
+                                Spacer(minLength: 2)
+                            }
+                        }
+                    }
+
+                    // Merged pool rail icons
+                    ForEach(state.pools) { pool in
+                        let active = state.activeMergedPoolId == pool.id
+                        Button {
+                            state.activateMergedPool(pool)
+                        } label: {
+                            HStack(spacing: 0) {
+                                Capsule()
+                                    .fill(active ? p.blue : .clear)
+                                    .frame(width: 3, height: 22)
+                                Spacer(minLength: 2)
+                                Image(systemName: "person.2.circle.fill")
+                                    .font(.system(size: 20))
+                                    .foregroundColor(active ? p.blue : p.iconPrimary)
+                                    .frame(width: 36, height: 36)
+                                    .background(RoundedRectangle(cornerRadius: 10).fill(active ? p.rowActive : p.cardBg))
+                                Spacer(minLength: 2)
+                            }
+                        }
+                    }
+
+                    // Add account button
+                    Button {
+                        _ = state.addAccount()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(p.iconPrimary)
+                            .frame(width: 36, height: 36)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                    .foregroundColor(p.line)
+                            )
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+
+            Divider().background(p.line).padding(.horizontal, 8)
+
+            // Bottom quick icons
+            VStack(spacing: 8) {
+                if state.store.taskBoardEnabled {
+                    Button { state.showTaskBoard = true } label: {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "checklist")
+                                .font(.system(size: 15))
+                                .foregroundColor(p.iconPrimary)
+                                .frame(width: 34, height: 34)
+                            if state.taskBoard.activeCount > 0 {
+                                Text("\(state.taskBoard.activeCount)")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(3)
+                                    .background(Circle().fill(p.blue))
+                                    .offset(x: 2, y: -2)
+                            }
+                        }
+                    }
+                }
+
+                Button { state.toggleTheme() } label: {
+                    Image(systemName: state.effectiveIsDark ? "sun.max.fill" : "moon.fill")
+                        .font(.system(size: 15))
+                        .foregroundColor(p.iconPrimary)
+                        .frame(width: 34, height: 34)
+                }
+
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        state.toggleFullscreen()
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 14))
+                        .foregroundColor(p.iconPrimary)
+                        .frame(width: 34, height: 34)
+                }
+            }
+            .padding(.bottom, 6)
+        }
+        .padding(.vertical, 8)
+        .frame(width: 52)
+        .background(p.railBg)
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(p.line).frame(width: 0.5)
+        }
+    }
+
+    private func mergedPoolTopBar(pool: MergedPoolStore.MergedAccountPool, palette p: ThemePalette) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                state.isDrawerOpen = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: 12))
+                    Text(pool.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    Text("· \(state.accountName(state.currentAccountId))")
+                        .font(.system(size: 12))
+                        .foregroundColor(p.textMuted)
+                        .lineLimit(1)
+                }
+                .foregroundColor(p.textPrimary)
+            }
+
+            Spacer()
+
+            Button {
+                state.showPoolThreads = true
+            } label: {
+                Image(systemName: "bubble.left.and.text.bubble.right")
+                    .font(.system(size: 14))
+                    .foregroundColor(p.blue)
+                    .padding(6)
+            }
+
+            Menu {
+                ForEach(pool.memberAccountIds, id: \.self) { mId in
+                    Button {
+                        state.switchAccount(id: mId)
+                    } label: {
+                        HStack {
+                            Text(state.accountName(mId))
+                            if mId == state.currentAccountId { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+                Divider()
+                Button(Strings.t("编辑工作组", "Edit Workgroup", langPref: state.languagePref)) {
+                    state.editingPool = pool
+                    state.showMergedPoolConfig = true
+                }
+                Button(Strings.t("退出工作组视图", "Exit Workgroup View", langPref: state.languagePref)) {
+                    state.exitMergedPool()
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 15))
+                    .foregroundColor(p.iconPrimary)
+                    .padding(6)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(p.drawerBg)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(p.line).frame(height: 0.5)
+        }
+    }
+
+    private func returnToMuseButton(palette p: ThemePalette) -> some View {
+        Button {
+            state.webViewPool.navigateToMuse(accountId: state.currentAccountId)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(Strings.t("返回 Muse", "Back to Muse", langPref: state.languagePref))
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundColor(p.fabText)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(Capsule().fill(p.fabBg))
+            .overlay(Capsule().stroke(p.fabStroke, lineWidth: 1.2))
+            .shadow(color: Color.black.opacity(0.16), radius: 8, y: 3)
+        }
+    }
+
+    private func downloadBanner(dl: MediaDownloadManager.ActiveDownload, palette p: ThemePalette) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: dl.errorMessage != nil ? "exclamationmark.triangle.fill" : (dl.isFinished ? "checkmark.circle.fill" : "arrow.down.circle.fill"))
+                .foregroundColor(dl.errorMessage != nil ? .red : (dl.isFinished ? p.green : p.blue))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(dl.fileName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(p.textPrimary)
+                    .lineLimit(1)
+                if let err = dl.errorMessage {
+                    Text(err).font(.system(size: 11)).foregroundColor(.red).lineLimit(1)
+                } else if dl.isFinished {
+                    Text(dl.isSavedToPhotos
+                         ? Strings.t("已保存到相册", "Saved to Photos", langPref: state.languagePref)
+                         : Strings.t("已保存到文件 (Muse)", "Saved to Files (Muse)", langPref: state.languagePref))
+                        .font(.system(size: 11))
+                        .foregroundColor(p.textMuted)
+                } else if dl.totalBytes > 0 {
+                    ProgressView(value: dl.progress).tint(p.blue)
+                } else {
+                    Text(Strings.t("正在下载…", "Downloading…", langPref: state.languagePref))
+                        .font(.system(size: 11))
+                        .foregroundColor(p.textMuted)
+                }
+            }
+            Spacer()
+            if !dl.isFinished {
+                Button(Strings.t("取消", "Cancel", langPref: state.languagePref)) {
+                    state.downloadManager.cancel(token: dl.id)
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(p.blue)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 12).fill(p.cardBg))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(p.line, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+    }
+}
