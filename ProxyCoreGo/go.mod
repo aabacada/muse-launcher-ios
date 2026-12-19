@@ -1,6 +1,6 @@
 module museproxycore
 
-go 1.27.4
+go 1.24.0
 
 require (
 	github.com/sagernet/sing v0.7.18
