@@ -1,27 +1,50 @@
-# Muse Launcher for iOS
+# Muse Launcher iOS 版 · Muse 多账号启动器
 
-1:1 native **iOS 17.0+** port of [`seekstars306/muse-launcher`](https://github.com/seekstars306/muse-launcher) (v1.6.0, MIT License).
+基于 **iOS 17.0+** 原生 **Swift / SwiftUI + WKWebView** 开发的 [`seekstars306/muse-launcher`](https://github.com/seekstars306/muse-launcher)（v1.6.0，MIT 协议）1:1 全量移植版。
 
-## Features
-- **True Multi-Account Isolation**: Each account uses its own persistent `WKWebsiteDataStore(forIdentifier:)`.
-- **Per-Account Proxy**: HTTP / HTTPS / SOCKS5 with optional Keychain-encrypted credentials via iOS 17 `WKWebsiteDataStore.proxyConfigurations`, local port probing (`7890–7899`, `6152`, `6153`, `1082`, `8888`), and mandatory 10s health check with exit IP / country display.
-- **High-Fidelity Layout**: Collapsible left avatar rail, slide-out account drawer, search filter (name + tags), drag reorder & menu reorder, fullscreen immersive mode, floating "Back to Muse" button, dark/light theme sync with `muse.ai`, bilingual UI (`System` / `简体中文` / `English`).
-- **Media & Voice**: Streamed `blob:` / `data:` / `http(s):` downloads to Photos / Files (with custom folder support), long-press media save, microphone permission passthrough.
-- **iOS Quick Launch**: `muselauncher://open?account=<id>&token=<tok>&fullscreen=1` URL scheme, Apple Shortcuts `AppIntents`, and Safari Home Screen guide.
-- **Full Advanced Module Parity**:
-  - 4-level Auto-Approve Assistant (`L0–L3`, v2.5-launcher)
-  - Cross-Account Task Board (max 50 tasks, `/` → `/thread/...` migration)
-  - Merged Sessions / Joint Workgroup (`merged_pools.json` v1, weekly-quota-first handoff, balance confirmation, loopback ephemeral media streaming)
-  - Local Shared Space (`manifest.json` v1 & `.musespace.zip`)
-  - Deterministic Multi-Account Workflow Engine (`workflow.json` v1 DAG)
-  - Sandboxed Plugin System (`muse-launcher-plugins` catalog + local `.zip` import, `PluginStorage`, live Muse fuel bridge, `AVSpeechSynthesizer` + `SFSpeechRecognizer` voice bridge)
-- **Background Policy**: Standard iOS power-safe mode by default + opt-in **Background Keep-Alive** toggle in Global Settings.
+## 功能特性
 
-## Installation
-Download the latest unsigned `.ipa` from **Releases** and install via **TrollStore**, **SideStore**, **AltStore**, **Sideloadly**, or your signing tool.
+- **多账号完全隔离**：每个账号使用独立的持久化 `WKWebsiteDataStore(forIdentifier:)`，Cookie、localStorage 与登录态互不串用。
+- **每账号独立代理**：支持 `http` / `https` / `socks5`（通过 iOS 17 原生 `WKWebsiteDataStore.proxyConfigurations` 实现，账密加密存储于 Keychain），支持本机端口探测（`7890–7899`、`6152`、`6153`、`1082`、`8888`），保存前自动执行 10 秒测活并显示出口 IP 与国家。
+- **高保真布局与 iPhone 适配**：保留左侧窄头像栏、侧滑抽屉、名称/标签实时搜索、拖动与菜单排序（上移 / 下移 / 置顶 / 置底）、全屏沉浸浏览、外部网页悬浮「返回 Muse」按钮、日夜主题与 `muse.ai` 实时联动、以及 `跟随系统 / 简体中文 / English` 双语切换。
+- **媒体下载与语音权限**：支持 `blob:` / `data:` / `http(s):` 流式下载至相册或文件目录（支持自定义下载目录）、长按保存媒体、以及麦克风权限直通。
+- **iOS 快捷启动**：支持 `muselauncher://open?account=<id>&token=<tok>&fullscreen=1` URL Scheme、Apple 快捷指令（`AppIntents`）以及 Safari 添加到主屏幕向导。
+- **完整进阶模块移植**：
+  - **4 档自动审批助手**（`L0–L3`，v2.5-launcher）
+  - **跨账号主任务面板**（最多 50 条任务，支持 `/` → `/thread/...` 自动迁移）
+  - **合并会话 / 联合工作组**（兼容 `merged_pools.json` v1，周额优先自动无感切号、余额模式二次确认、本地回环临时媒体流转与阅后即焚）
+  - **跨账号共享空间**（兼容 `manifest.json` v1 与 `.musespace.zip` 归档，成员创建后锁定）
+  - **确定性多账号工作流引擎**（兼容 `workflow.json` v1 有向无环图 DAG 调度）
+  - **沙箱插件系统**（支持 `muse-launcher-plugins` 在线插件库与本地 `.zip` 导入、独立 `PluginStorage`、实时 Muse 燃料桥与 `AVSpeechSynthesizer` + `SFSpeechRecognizer` 语音桥）
+- **后台策略**：默认采用标准 iOS 省电模式，同时在全局设置中提供可选的**后台持续保活**开关（默认关闭）。
+- **应用内更新**：对接本仓库 GitHub Releases，支持查看更新日志、下载链接与 TrollStore 一键安装链接。
 
-### Optional CI Signing
-To let GitHub Actions also emit a signed `.ipa`, add repository Secrets: `P12_BASE64`, `P12_PASSWORD`, and `PROVISIONING_PROFILE_BASE64`.
+## 安装方法
 
-## License
-MIT
+前往 [**Releases**](../../releases) 页面下载最新未签名 `.ipa`（`MuseLauncher-v<版本>-unsigned.ipa`），使用 **TrollStore（巨魔商店）**、**SideStore**、**AltStore**、**Sideloadly** 或轻松签 / 全能签等工具安装至 iOS 17.0+ 的 iPhone。
+
+### 可选：GitHub Actions 自动签名
+
+如需在 CI 中同时产出已签名 `.ipa`，请在仓库 `Settings -> Secrets and variables -> Actions` 中配置以下 Secrets：
+
+- `P12_BASE64`：Base64 编码的 `.p12` 证书
+- `P12_PASSWORD`：`.p12` 证书密码
+- `PROVISIONING_PROFILE_BASE64`：Base64 编码的 `.mobileprovision` 描述文件
+
+## 本地构建
+
+在装有 Xcode 16+ 与 [XcodeGen](https://github.com/yonaskolb/XcodeGen) 的 macOS 上运行：
+
+```bash
+xcodegen generate
+open MuseLauncher.xcodeproj
+```
+
+## 隐私与免责声明
+
+- 无任何统计、追踪或第三方广告 SDK。
+- 本项目为面向 `muse.ai` 网页版的非官方个人效率工具，与 Meta / `muse.ai` 官方无关，使用时请遵守目标服务条款与当地法律法规。
+
+## 开源协议
+
+[MIT](LICENSE)
