@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 public final class AppState: ObservableObject {
     public let store: AccountsStore
+    public let subscriptions = SubscriptionStore()
     public let taskBoard = TaskBoardStore()
     public let mergedPools = MergedPoolStore()
     public let sharedSpaces = SharedSpaceStore()
@@ -28,6 +29,7 @@ public final class AppState: ObservableObject {
     @Published public var currentURL: String = MuseUrlHelper.startURL
 
     @Published public var tasks: [TaskBoardStore.TaskBrief] = []
+    @Published public var subscriptionList: [ProxySubscription] = []
     @Published public var pools: [MergedPoolStore.MergedAccountPool] = []
     @Published public var activeMergedPoolId: String?
     @Published public var balanceConfirmPoolId: String?
@@ -85,6 +87,7 @@ public final class AppState: ObservableObject {
         self.themeMode = store.themeMode
         self.languagePref = store.languagePref
         self.pools = mergedPools.pools
+        self.subscriptionList = subscriptions.subscriptions
         self.installedPlugins = pluginManager.listInstalled()
 
         webViewPool.appState = self
@@ -251,6 +254,10 @@ public final class AppState: ObservableObject {
 
     public func refreshPools() {
         pools = mergedPools.pools
+    }
+
+    public func refreshSubscriptions() {
+        subscriptionList = subscriptions.subscriptions
     }
 
     public func refreshPlugins() {

@@ -13,6 +13,7 @@ public struct AccountConfigView: View {
     @State private var tagsText: String
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var showSVGPicker = false
+    @State private var showSubPicker = false
 
     @State private var isProbing = false
     @State private var isTesting = false
@@ -120,6 +121,14 @@ public struct AccountConfigView: View {
                         .disabled(isProbing || isTesting)
 
                         Button {
+                            showSubPicker = true
+                        } label: {
+                            Label(zh ? "从订阅选" : "Sub", systemImage: "list.bullet.rectangle")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .disabled(isProbing || isTesting)
+
+                        Button {
                             Task { await probeLocalPorts() }
                         } label: {
                             HStack(spacing: 4) {
@@ -217,6 +226,19 @@ public struct AccountConfigView: View {
                         draft.hasImage = true
                     }
                 }
+            }
+            .sheet(isPresented: $showSubPicker) {
+                SubscriptionPickerView(currentAccountId: draft.id) { node, preVerified in
+                    draft.proxy = node.rawProxy
+                    if let preVerified, preVerified.success {
+                        testResult = preVerified
+                        lastTestedProxy = node.rawProxy.trimmingCharacters(in: .whitespacesAndNewlines)
+                    } else {
+                        testResult = nil
+                        lastTestedProxy = nil
+                    }
+                }
+                .environmentObject(state)
             }
             .fileImporter(isPresented: $showSVGPicker, allowedContentTypes: [.svg]) { result in
                 if case .success(let url) = result {

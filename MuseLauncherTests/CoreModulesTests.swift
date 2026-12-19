@@ -197,4 +197,73 @@ final class CoreModulesTests: XCTestCase {
             XCTAssertNil(EmbeddedProxyRuntime.shared.validateConfig(cfg), "sing-box core rejected generated config")
         }
     }
+
+    func testShadowrocketVLESSAndSIP003TrojanAndSubscriptions() {
+        // Screenshot 1 style: Shadowrocket Base64 vless:// with double-encoded path + ed=2048
+        let inner = "auto:474b1c2e-3f4a-4574-8b2f-112233445566@cf.example.com:443"
+        let b64 = Data(inner.utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        let srVLESS = "vless://\(b64)?path=%252F%253Fed%253D2048&obfs=websocket&tls=1&peer=cf.example.com&remarks=%E7%BE%8E%E5%9B%BD"
+        guard case .success(let vlessNode) = ProxyNodeParser.parse(srVLESS) else {
+            return XCTFail("Failed to parse Shadowrocket Base64 vless://")
+        }
+        XCTAssertEqual(vlessNode.kind, .vless)
+        XCTAssertEqual(vlessNode.server, "cf.example.com")
+        XCTAssertEqual(vlessNode.port, 443)
+        XCTAssertEqual(vlessNode.transportSummary, "ws")
+        XCTAssertEqual(vlessNode.remark, "美国")
+        let ws = vlessNode.outboundDict["transport"] as? [String: Any]
+        XCTAssertEqual(ws?["type"] as? String, "ws")
+        XCTAssertEqual(ws?["path"] as? String, "/")
+        XCTAssertEqual(ws?["max_early_data"] as? Int, 2048)
+        XCTAssertEqual(ws?["early_data_header_name"] as? String, "Sec-WebSocket-Protocol")
+
+        // Screenshot 2 style: trojan:// with SIP003 plugin=obfs-local;obfs=websocket;obfs-host=...;obfs-uri=/ws
+        let trPluginURI = "trojan://pass123@fhl-direct-us.onrender.com:443?plugin=obfs-local;obfs%3Dwebsocket;obfs-host%3Dfhl-direct-us.onrender.com;obfs-uri%3D/ws#Render%E7%9B%B4%E5%87%BA-%E7%BE%8E%E5%9B%BD"
+        guard case .success(let trNode) = ProxyNodeParser.parse(trPluginURI) else {
+            return XCTFail("Failed to parse SIP003 trojan://")
+        }
+        XCTAssertEqual(trNode.kind, .trojan)
+        XCTAssertEqual(trNode.transportSummary, "ws")
+        let trWS = trNode.outboundDict["transport"] as? [String: Any]
+        XCTAssertEqual(trWS?["type"] as? String, "ws")
+        XCTAssertEqual(trWS?["path"] as? String, "/ws")
+        XCTAssertEqual((trWS?["headers"] as? [String: String])?["Host"], "fhl-direct-us.onrender.com")
+
+        if EmbeddedProxyRuntime.shared.isCoreLinked {
+            if let cfg = ProxyNodeParser.buildMultiAccountSingBoxConfig(
+                listenPort: 18090,
+                sessionSecret: "sr-test",
+                accountOutbounds: [(1, vlessNode.outboundDict), (2, trNode.outboundDict)]
+            ) {
+                XCTAssertNil(EmbeddedProxyRuntime.shared.validateConfig(cfg))
+            }
+        }
+
+        // Subscription parser: Base64 URI list
+        let subRaw = Data("\(srVLESS)\n\(trPluginURI)\n".utf8).base64EncodedString()
+        let b64Nodes = SubscriptionParser.parseNodes(from: subRaw)
+        XCTAssertEqual(b64Nodes.count, 2)
+
+        // Subscription parser: Clash YAML flow + block entries
+        let yaml = """
+        proxies:
+          - {name: "US-Flow", type: trojan, server: us.example.com, port: 443, password: pw, network: ws, ws-opts: {path: /ws}}
+          - name: JP-Block
+            type: anytls
+            server: jp.example.com
+            port: 443
+            password: pw2
+            sni: jp.example.com
+        """
+        let yamlNodes = SubscriptionParser.parseNodes(from: yaml)
+        XCTAssertEqual(yamlNodes.count, 2)
+        XCTAssertEqual(yamlNodes[0].protocolLabel, "TROJAN")
+        XCTAssertEqual(yamlNodes[1].protocolLabel, "ANYTLS")
+
+        // Subscription parser: sing-box JSON
+        let sbJSON = "{\"outbounds\":[{\"type\":\"direct\",\"tag\":\"direct\"},{\"type\":\"anytls\",\"tag\":\"SG\",\"server\":\"sg.example.com\",\"server_port\":443,\"password\":\"p\",\"tls\":{\"enabled\":true,\"server_name\":\"sg.example.com\"}}]}"
+        let sbNodes = SubscriptionParser.parseNodes(from: sbJSON)
+        XCTAssertEqual(sbNodes.count, 1)
+        XCTAssertEqual(sbNodes[0].name, "SG")
+    }
 }

@@ -131,10 +131,14 @@ jobs:
             VER="${GITHUB_REF#refs/tags/}"
           else
             RAW=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
-            VER="v${RAW:-1.0.0}"
+            VER="v${RAW:-1.2.0}"
           fi
+          VER_NUM="${VER#v}"
+          BUILD_NUM=$(grep -m1 'CURRENT_PROJECT_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
           echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "Resolved version: $VER"
+          echo "version_num=$VER_NUM" >> "$GITHUB_OUTPUT"
+          echo "build_num=${BUILD_NUM:-1}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $VER (numeric: $VER_NUM, build: ${BUILD_NUM:-1})"
 
       - name: Build unsigned Release app for iOS device
         run: |
@@ -145,6 +149,8 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build_out/DerivedData \
+            MARKETING_VERSION="${{ steps.ver.outputs.version_num }}" \
+            CURRENT_PROJECT_VERSION="${{ steps.ver.outputs.build_num }}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -155,6 +161,13 @@ jobs:
         run: |
           APP_PATH="build_out/DerivedData/Build/Products/Release-iphoneos/MuseLauncher.app"
           test -d "$APP_PATH"
+          ACTUAL_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Info.plist")
+          ACTUAL_BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP_PATH/Info.plist")
+          echo "Compiled Info.plist version: $ACTUAL_VER ($ACTUAL_BUILD)"
+          if [ "$ACTUAL_VER" != "${{ steps.ver.outputs.version_num }}" ]; then
+            echo "ERROR: Info.plist CFBundleShortVersionString ($ACTUAL_VER) != expected (${{ steps.ver.outputs.version_num }})"
+            exit 1
+          fi
           mkdir -p build_out/Payload
           cp -R "$APP_PATH" build_out/Payload/
           IPA_NAME="MuseLauncher-${{ steps.ver.outputs.version }}-unsigned.ipa"

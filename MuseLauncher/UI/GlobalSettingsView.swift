@@ -17,6 +17,7 @@ public struct GlobalSettingsView: View {
     @State private var pendingImportAccounts: [Account]?
     @State private var pendingImportSummary: AccountBackup.ImportSummary?
     @State private var showImportConfirm = false
+    @State private var showSubscriptions = false
     @State private var checkingUpdate = false
 
     public init() {}
@@ -70,6 +71,20 @@ public struct GlobalSettingsView: View {
                         .onChange(of: bgKeepAlive) { _, val in
                             state.setBackgroundKeepAlive(val)
                         }
+                }
+
+                Section(header: Text(zh ? "代理订阅" : "Proxy Subscriptions")) {
+                    Button {
+                        showSubscriptions = true
+                    } label: {
+                        HStack {
+                            Label(zh ? "代理订阅管理与测活筛选" : "Manage Subscriptions", systemImage: "list.bullet.rectangle")
+                            Spacer()
+                            Text("\(state.subscriptionList.count)")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
                 }
 
                 Section(header: Text(zh ? "下载目录" : "Download Folder")) {
@@ -143,6 +158,9 @@ public struct GlobalSettingsView: View {
                 autoApprove = state.store.autoApproveLevel
                 taskBoardEnabled = state.store.taskBoardEnabled
                 bgKeepAlive = state.store.backgroundKeepAliveEnabled
+            }
+            .sheet(isPresented: $showSubscriptions) {
+                SubscriptionPickerView().environmentObject(state)
             }
             .sheet(isPresented: $showExportSheet) {
                 if let exportURL {

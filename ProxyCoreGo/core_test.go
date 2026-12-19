@@ -97,6 +97,18 @@ func TestValidateAdditionalProtocols(t *testing.T) {
 			"tls": { "enabled": true, "server_name": "ws.example.com", "utls": { "enabled": true, "fingerprint": "chrome" } },
 			"transport": { "type": "ws", "path": "/ws", "headers": { "Host": "ws.example.com" } }
 		}`,
+		"vless-ws-earlydata": `{
+			"type": "vless", "tag": "out", "server": "cf.example.com", "server_port": 443,
+			"uuid": "474b1c2e-3f4a-4574-8b2f-112233445566",
+			"tls": { "enabled": true, "server_name": "cf.example.com", "utls": { "enabled": true, "fingerprint": "chrome" } },
+			"transport": { "type": "ws", "path": "/", "headers": { "Host": "cf.example.com" }, "max_early_data": 2048, "early_data_header_name": "Sec-WebSocket-Protocol" }
+		}`,
+		"trojan-ws": `{
+			"type": "trojan", "tag": "out", "server": "fhl-direct-us.onrender.com", "server_port": 443,
+			"password": "secret-trojan-password",
+			"tls": { "enabled": true, "server_name": "fhl-direct-us.onrender.com", "utls": { "enabled": true, "fingerprint": "chrome" } },
+			"transport": { "type": "ws", "path": "/ws", "headers": { "Host": "fhl-direct-us.onrender.com" } }
+		}`,
 		"shadowsocks": `{
 			"type": "shadowsocks", "tag": "out", "server": "ss.example.com", "server_port": 8388,
 			"method": "2022-blake3-aes-128-gcm", "password": "AAAAAAAAAAAAAAAAAAAAAA=="

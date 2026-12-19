@@ -235,15 +235,54 @@ public enum ProxyNodeParser {
     // MARK: - Protocol Parsers
 
     private static func parseVLESS(_ uri: String) -> Result<ParsedTunnelNode, ProxyNodeParseError> {
-        guard let comps = URLComponents(string: uri),
-              let host = comps.host, !host.isEmpty else {
-            return .failure(.invalidURI("missing server host"))
+        let sanitized = sanitizeURIForParsing(uri)
+        let afterScheme = String(sanitized.dropFirst("vless://".count))
+        let hashSplit = afterScheme.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        let rawFragment = hashSplit.count > 1 ? String(hashSplit[1]) : ""
+        let querySplit = String(hashSplit[0]).split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let authorityRaw = String(querySplit[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let queryString = querySplit.count > 1 ? String(querySplit[1]) : ""
+
+        let q = queryMap(fromQueryString: queryString)
+        let isShadowrocketBase64: Bool
+        let uuid: String
+        let host: String
+        let port: Int
+
+        if authorityRaw.contains("@") {
+            isShadowrocketBase64 = false
+            guard let atIdx = authorityRaw.lastIndex(of: "@") else {
+                return .failure(.invalidURI("missing @ separator"))
+            }
+            let userRaw = String(authorityRaw[..<atIdx])
+            let hostPortRaw = String(authorityRaw[authorityRaw.index(after: atIdx)...])
+            uuid = decodePercentFully(userRaw)
+            guard let (h, p) = splitHostPort(hostPortRaw) else {
+                return .failure(.invalidURI("invalid host:port"))
+            }
+            host = h; port = p
+        } else {
+            // Shadowrocket Base64 vless:// format: base64([method:]uuid@host:port)
+            isShadowrocketBase64 = true
+            guard let decoded = decodeBase64Flexible(authorityRaw),
+                  let atIdx = decoded.lastIndex(of: "@") else {
+                return .failure(.invalidURI("invalid Shadowrocket base64 vless authority"))
+            }
+            let userPart = String(decoded[..<atIdx])
+            let hostPortRaw = String(decoded[decoded.index(after: atIdx)...])
+            if let colon = userPart.firstIndex(of: ":") {
+                uuid = String(userPart[userPart.index(after: colon)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                uuid = userPart.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard let (h, p) = splitHostPort(hostPortRaw) else {
+                return .failure(.invalidURI("invalid host:port in decoded vless"))
+            }
+            host = h; port = p
         }
-        let uuid = (comps.user ?? "").removingPercentEncoding ?? (comps.user ?? "")
+
         guard !uuid.isEmpty else { return .failure(.missingField("uuid")) }
-        let port = comps.port ?? 443
-        let q = queryMap(comps)
-        let remark = (comps.fragment ?? "").removingPercentEncoding ?? ""
+        let remark = nonEmpty(decodePercentFully(rawFragment), q["remarks"], q["ps"]) ?? ""
 
         var ob: [String: Any] = [
             "type": "vless",
@@ -252,10 +291,20 @@ public enum ProxyNodeParser {
             "uuid": uuid
         ]
 
-        let flow = q["flow"] ?? ""
+        var flow = q["flow"] ?? ""
+        if flow.isEmpty, let xtls = q["xtls"], xtls == "1" || xtls == "2" {
+            flow = "xtls-rprx-vision"
+        }
         if !flow.isEmpty { ob["flow"] = flow }
 
-        let security = (q["security"] ?? "none").lowercased()
+        var security = (q["security"] ?? "").lowercased()
+        if security.isEmpty {
+            if isTruthy(q["tls"]) || (isShadowrocketBase64 && port == 443 && q["tls"] != "0") {
+                security = "tls"
+            } else {
+                security = "none"
+            }
+        }
         var secSummary = ""
         if security == "reality" || security == "tls" {
             let sni = nonEmpty(q["sni"], q["servername"], q["peer"]) ?? host
@@ -650,43 +699,151 @@ public enum ProxyNodeParser {
     // MARK: - Helpers
 
     private static func buildTransport(query q: [String: String], defaultHost: String) -> ([String: Any]?, String) {
-        let type = (q["type"] ?? "tcp").lowercased()
-        switch type {
+        // Parse SIP003 / Shadowrocket `plugin=obfs-local;obfs=websocket;obfs-host=...;obfs-uri=/ws`
+        var pluginOpts: [String: String] = [:]
+        if let rawPlugin = nonEmpty(q["plugin"]) {
+            let decodedPlugin = decodePercentFully(rawPlugin)
+            for seg in decodedPlugin.split(separator: ";") {
+                let s = String(seg).trimmingCharacters(in: .whitespaces)
+                if let eq = s.firstIndex(of: "=") {
+                    let k = String(s[..<eq]).lowercased().trimmingCharacters(in: .whitespaces)
+                    let v = decodePercentFully(String(s[s.index(after: eq)...]))
+                    pluginOpts[k] = v
+                }
+            }
+        }
+
+        // Parse Shadowrocket `obfsParam` (plain host OR JSON {"Host": "...", "path": "..."})
+        var obfsParamHost: String?
+        var obfsParamPath: String?
+        if let rawObfsParam = nonEmpty(q["obfsparam"]) {
+            let decoded = decodePercentFully(rawObfsParam)
+            if decoded.hasPrefix("{"),
+               let data = decoded.data(using: .utf8),
+               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                obfsParamHost = (obj["Host"] as? String) ?? (obj["host"] as? String)
+                obfsParamPath = obj["path"] as? String
+            } else {
+                obfsParamHost = decoded
+            }
+        }
+
+        // Priority: explicit non-tcp `type` -> `obfs` -> plugin `obfs`/`mode` -> `tcp`
+        let explicitType = (q["type"] ?? "").lowercased()
+        let obfsType = (q["obfs"] ?? "").lowercased()
+        let pluginMode = (pluginOpts["obfs"] ?? pluginOpts["mode"] ?? "").lowercased()
+        let resolvedType: String
+        if !explicitType.isEmpty && explicitType != "tcp" && explicitType != "none" {
+            resolvedType = explicitType
+        } else if !obfsType.isEmpty && obfsType != "none" {
+            resolvedType = obfsType
+        } else if !pluginMode.isEmpty && pluginMode != "none" {
+            resolvedType = pluginMode
+        } else {
+            resolvedType = "tcp"
+        }
+
+        switch resolvedType {
         case "ws", "websocket":
+            let rawPath = nonEmpty(q["path"], pluginOpts["obfs-uri"], pluginOpts["path"], obfsParamPath) ?? "/"
+            let (cleanPath, earlyData) = extractWebSocketEarlyData(from: rawPath)
             var ws: [String: Any] = [
                 "type": "ws",
-                "path": nonEmpty(q["path"]) ?? "/"
+                "path": cleanPath
             ]
-            let hostHdr = nonEmpty(q["host"]) ?? defaultHost
+            if let ed = earlyData, ed > 0 {
+                ws["max_early_data"] = ed
+                ws["early_data_header_name"] = "Sec-WebSocket-Protocol"
+            }
+            let hostHdr = nonEmpty(q["host"], pluginOpts["obfs-host"], pluginOpts["host"], obfsParamHost, defaultHost) ?? defaultHost
             if !hostHdr.isEmpty { ws["headers"] = ["Host": hostHdr] }
             return (ws, "ws")
         case "grpc":
             var grpc: [String: Any] = ["type": "grpc"]
-            if let svc = nonEmpty(q["servicename"], q["service_name"]) {
-                grpc["service_name"] = svc
+            if let svc = nonEmpty(q["servicename"], q["service_name"], pluginOpts["servicename"], pluginOpts["service_name"], q["path"]) {
+                grpc["service_name"] = decodePercentFully(svc)
             }
             return (grpc, "grpc")
         case "httpupgrade":
+            let rawPath = nonEmpty(q["path"], pluginOpts["path"], obfsParamPath) ?? "/"
+            let (cleanPath, _) = extractWebSocketEarlyData(from: rawPath)
             var hu: [String: Any] = [
                 "type": "httpupgrade",
-                "path": nonEmpty(q["path"]) ?? "/"
+                "path": cleanPath
             ]
-            if let h = nonEmpty(q["host"]) { hu["host"] = h }
+            if let h = nonEmpty(q["host"], pluginOpts["host"], obfsParamHost) { hu["host"] = h }
             return (hu, "httpupgrade")
         case "http", "h2":
             var http: [String: Any] = ["type": "http"]
-            if let p = nonEmpty(q["path"]) { http["path"] = p }
-            if let h = nonEmpty(q["host"]) { http["host"] = [h] }
+            if let p = nonEmpty(q["path"], pluginOpts["path"], obfsParamPath) { http["path"] = decodePercentFully(p) }
+            if let h = nonEmpty(q["host"], pluginOpts["host"], obfsParamHost) { http["host"] = [h] }
             return (http, "h2")
         default:
             return (nil, "tcp")
         }
     }
 
+    private static func sanitizeURIForParsing(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        s = s.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+        return s
+    }
+
+    static func decodePercentFully(_ raw: String, maxPasses: Int = 2) -> String {
+        var current = raw
+        for _ in 0..<maxPasses {
+            guard let decoded = current.removingPercentEncoding, decoded != current else {
+                break
+            }
+            current = decoded
+        }
+        return current
+    }
+
+    static func extractWebSocketEarlyData(from rawPath: String) -> (path: String, maxEarlyData: Int?) {
+        let decoded = decodePercentFully(rawPath)
+        guard let qIdx = decoded.firstIndex(of: "?") else {
+            return (decoded.isEmpty ? "/" : decoded, nil)
+        }
+        let basePath = String(decoded[..<qIdx])
+        let query = String(decoded[decoded.index(after: qIdx)...])
+        var remaining: [String] = []
+        var earlyData: Int?
+        for item in query.split(separator: "&") {
+            let s = String(item)
+            if let eq = s.firstIndex(of: "=") {
+                let k = String(s[..<eq]).lowercased()
+                let v = String(s[s.index(after: eq)...])
+                if k == "ed", let n = Int(v), n > 0 {
+                    earlyData = n
+                    continue
+                }
+            }
+            remaining.append(s)
+        }
+        let normalizedBase = basePath.isEmpty ? "/" : basePath
+        let finalPath = remaining.isEmpty ? normalizedBase : "\(normalizedBase)?\(remaining.joined(separator: "&"))"
+        return (finalPath, earlyData)
+    }
+
+    private static func queryMap(fromQueryString query: String) -> [String: String] {
+        var map: [String: String] = [:]
+        guard !query.isEmpty else { return map }
+        for pair in query.split(separator: "&") {
+            let s = String(pair)
+            if let eq = s.firstIndex(of: "=") {
+                let k = String(s[..<eq]).lowercased().trimmingCharacters(in: .whitespaces)
+                let v = String(s[s.index(after: eq)...])
+                map[k] = decodePercentFully(v)
+            }
+        }
+        return map
+    }
+
     private static func queryMap(_ comps: URLComponents) -> [String: String] {
         var map: [String: String] = [:]
         for item in comps.queryItems ?? [] {
-            map[item.name.lowercased()] = (item.value ?? "").removingPercentEncoding ?? (item.value ?? "")
+            map[item.name.lowercased()] = decodePercentFully(item.value ?? "")
         }
         return map
     }

@@ -21,6 +21,7 @@ import (
 var (
 	coreMu       sync.Mutex
 	coreInstance *box.Box
+	testStartMu  sync.Mutex
 )
 
 func newCoreContext() context.Context {
@@ -134,8 +135,12 @@ func testSingleOutbound(outboundJSON string, timeoutMs int) string {
 	}
 	ob["tag"] = "test-out"
 
+	// Serialize ephemeral port allocation + listener bind across concurrent probes,
+	// releasing the lock immediately before network probing runs in parallel.
+	testStartMu.Lock()
 	port, err := pickFreeLocalPort()
 	if err != nil {
+		testStartMu.Unlock()
 		return marshalTestResult(testResult{Success: false, Error: "allocate local port: " + err.Error()})
 	}
 
@@ -165,12 +170,14 @@ func testSingleOutbound(outboundJSON string, timeoutMs int) string {
 
 	cfgBytes, err := json.Marshal(cfg)
 	if err != nil {
+		testStartMu.Unlock()
 		return marshalTestResult(testResult{Success: false, Error: err.Error()})
 	}
 
 	ctx := newCoreContext()
 	opts, err := parseBoxOptions(ctx, string(cfgBytes))
 	if err != nil {
+		testStartMu.Unlock()
 		return marshalTestResult(testResult{Success: false, Error: "parse test config: " + err.Error()})
 	}
 	inst, err := box.New(box.Options{
@@ -178,12 +185,15 @@ func testSingleOutbound(outboundJSON string, timeoutMs int) string {
 		Options: opts,
 	})
 	if err != nil {
+		testStartMu.Unlock()
 		return marshalTestResult(testResult{Success: false, Error: "init test core: " + err.Error()})
 	}
 	if err := inst.Start(); err != nil {
+		testStartMu.Unlock()
 		_ = inst.Close()
 		return marshalTestResult(testResult{Success: false, Error: "start test core: " + err.Error()})
 	}
+	testStartMu.Unlock()
 	defer inst.Close()
 
 	proxyURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))

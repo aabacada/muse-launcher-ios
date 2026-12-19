@@ -8,6 +8,10 @@
 - **每账号独立代理**：
   - 原生支持 `http` / `https` / `socks5`（通过 iOS 17 `WKWebsiteDataStore.proxyConfigurations` 实现）。
   - **v1.1.0 起内置 `sing-box 1.12+` 核心（无需 VPN / NetworkExtension 权限）**：支持在账号配置页直接粘贴 `vless://`（含 Reality / Vision / WS / gRPC / uTLS）、`anytls://`、`trojan://`、`ss://`、`vmess://`、`hysteria2://`（`hy2://`）、`tuic://` 分享链接，或原生 `sing-box` outbound JSON（`{...}`）。
+  - **v1.2.0 新增订阅池与格式兼容升级**：
+    - 全面兼容 Shadowrocket Base64 编码 `vless://`、双重编码 `path`、Cloudflare Early Data（`ed=2048`）、以及 SIP003 `plugin=obfs-local;obfs=websocket;...` 格式的 `trojan://` 链接；
+    - 支持持久化管理多个订阅链接（URL 加密存储于 Keychain），兼容 **Base64 / 明文多行 URI / Clash YAML / sing-box JSON** 全格式解析；
+    - 支持关键词/协议过滤、**5 路并发内置 `sing-box` 真实测活**并按延迟自动排序、「仅看可用」与「仅看未分配」筛选、跨账号已占用节点提示；选中已测通节点填入账号配置页后可免二次测活直接保存。
   - **严格防 IP 泄漏（Fail-Closed）**：进程内本地回环代理按账号独立鉴权分流，无 `direct` 出站；节点异常或未就绪时严格阻断请求，绝不静默回落系统直连。
   - **安全与测活**：全部账密与节点配置加密存储于 iOS Keychain；导出备份默认自动脱敏；保存前自动执行 10 秒真实测活并显示协议、耗时与出口 IP / 国家；同时保留本机端口探测（`7890–7899`、`6152`、`6153`、`1082`、`8888`）。
 - **高保真布局与 iPhone 适配**：保留左侧窄头像栏、侧滑抽屉、名称/标签实时搜索、拖动与菜单排序（上移 / 下移 / 置顶 / 置底）、全屏沉浸浏览、外部网页悬浮「返回 Muse」按钮、日夜主题与 `muse.ai` 实时联动、以及 `跟随系统 / 简体中文 / English` 双语切换。
