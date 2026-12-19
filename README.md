@@ -5,7 +5,11 @@
 ## 功能特性
 
 - **多账号完全隔离**：每个账号使用独立的持久化 `WKWebsiteDataStore(forIdentifier:)`，Cookie、localStorage 与登录态互不串用。
-- **每账号独立代理**：支持 `http` / `https` / `socks5`（通过 iOS 17 原生 `WKWebsiteDataStore.proxyConfigurations` 实现，账密加密存储于 Keychain），支持本机端口探测（`7890–7899`、`6152`、`6153`、`1082`、`8888`），保存前自动执行 10 秒测活并显示出口 IP 与国家。
+- **每账号独立代理**：
+  - 原生支持 `http` / `https` / `socks5`（通过 iOS 17 `WKWebsiteDataStore.proxyConfigurations` 实现）。
+  - **v1.1.0 起内置 `sing-box 1.12+` 核心（无需 VPN / NetworkExtension 权限）**：支持在账号配置页直接粘贴 `vless://`（含 Reality / Vision / WS / gRPC / uTLS）、`anytls://`、`trojan://`、`ss://`、`vmess://`、`hysteria2://`（`hy2://`）、`tuic://` 分享链接，或原生 `sing-box` outbound JSON（`{...}`）。
+  - **严格防 IP 泄漏（Fail-Closed）**：进程内本地回环代理按账号独立鉴权分流，无 `direct` 出站；节点异常或未就绪时严格阻断请求，绝不静默回落系统直连。
+  - **安全与测活**：全部账密与节点配置加密存储于 iOS Keychain；导出备份默认自动脱敏；保存前自动执行 10 秒真实测活并显示协议、耗时与出口 IP / 国家；同时保留本机端口探测（`7890–7899`、`6152`、`6153`、`1082`、`8888`）。
 - **高保真布局与 iPhone 适配**：保留左侧窄头像栏、侧滑抽屉、名称/标签实时搜索、拖动与菜单排序（上移 / 下移 / 置顶 / 置底）、全屏沉浸浏览、外部网页悬浮「返回 Muse」按钮、日夜主题与 `muse.ai` 实时联动、以及 `跟随系统 / 简体中文 / English` 双语切换。
 - **媒体下载与语音权限**：支持 `blob:` / `data:` / `http(s):` 流式下载至相册或文件目录（支持自定义下载目录）、长按保存媒体、以及麦克风权限直通。
 - **iOS 快捷启动**：支持 `muselauncher://open?account=<id>&token=<tok>&fullscreen=1` URL Scheme、Apple 快捷指令（`AppIntents`）以及 Safari 添加到主屏幕向导。

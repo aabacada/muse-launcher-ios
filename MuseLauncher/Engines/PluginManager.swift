@@ -175,9 +175,9 @@ public final class PluginManager {
     }
 
     /// Fetches the online plugin catalog (proxy-first with automatic direct fallback).
-    public static func fetchCatalog(catalogURL: String = defaultCatalogURL, proxy: String?) async throws -> [CatalogEntry] {
+    public static func fetchCatalog(catalogURL: String = defaultCatalogURL, proxy: String?, accountId: Int64? = nil) async throws -> [CatalogEntry] {
         guard let url = URL(string: catalogURL) else { return [] }
-        let data = try await fetchDataProxyFirst(url: url, proxy: proxy, timeout: 12)
+        let data = try await fetchDataProxyFirst(url: url, proxy: proxy, accountId: accountId, timeout: 12)
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let arr = obj["plugins"] as? [[String: Any]] else {
             return []
@@ -197,11 +197,11 @@ public final class PluginManager {
         }
     }
 
-    public func downloadAndInstall(entry: CatalogEntry, proxy: String?) async throws -> InstalledPlugin {
+    public func downloadAndInstall(entry: CatalogEntry, proxy: String?, accountId: Int64? = nil) async throws -> InstalledPlugin {
         guard let url = URL(string: entry.downloadURL) else {
             throw NSError(domain: "PluginManager", code: 17, userInfo: [NSLocalizedDescriptionKey: "Invalid plugin URL"])
         }
-        let data = try await Self.fetchDataProxyFirst(url: url, proxy: proxy, timeout: 30)
+        let data = try await Self.fetchDataProxyFirst(url: url, proxy: proxy, accountId: accountId, timeout: 30)
         guard Int64(data.count) <= Self.maxDownloadZipBytes else {
             throw NSError(domain: "PluginManager", code: 10, userInfo: [NSLocalizedDescriptionKey: "Downloaded ZIP exceeds 20 MB"])
         }
@@ -211,9 +211,9 @@ public final class PluginManager {
         return try installFromZip(tempURL, expectedSha256: entry.sha256.isEmpty ? nil : entry.sha256)
     }
 
-    private static func fetchDataProxyFirst(url: URL, proxy: String?, timeout: TimeInterval) async throws -> Data {
+    private static func fetchDataProxyFirst(url: URL, proxy: String?, accountId: Int64? = nil, timeout: TimeInterval) async throws -> Data {
         if let proxy, !proxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let proxied = ProxyHelper.makeURLSession(proxy: proxy, timeout: timeout)
+            let proxied = ProxyHelper.makeURLSession(proxy: proxy, accountId: accountId, timeout: timeout)
             defer { proxied.invalidateAndCancel() }
             if let (data, resp) = try? await proxied.data(from: url),
                let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {

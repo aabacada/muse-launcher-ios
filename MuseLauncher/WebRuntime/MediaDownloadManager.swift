@@ -125,7 +125,7 @@ public final class MediaDownloadManager: ObservableObject {
         }
     }
 
-    public func downloadDirectURL(_ url: URL, proxy: String?, customFolderBookmarkBase64: String?) {
+    public func downloadDirectURL(_ url: URL, proxy: String?, accountId: Int64? = nil, customFolderBookmarkBase64: String?) {
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
         let tokStr = String(token)
         let guessedName = url.lastPathComponent.isEmpty ? "muse_file" : url.lastPathComponent
@@ -136,7 +136,7 @@ public final class MediaDownloadManager: ObservableObject {
             )
         }
         Task {
-            let session = ProxyHelper.makeURLSession(proxy: proxy, timeout: 60)
+            let session = ProxyHelper.makeURLSession(proxy: proxy, accountId: accountId, timeout: 60)
             defer { session.invalidateAndCancel() }
             do {
                 let (temp, resp) = try await session.download(from: url)

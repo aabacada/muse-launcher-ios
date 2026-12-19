@@ -88,6 +88,7 @@ public final class AppState: ObservableObject {
         self.installedPlugins = pluginManager.listInstalled()
 
         webViewPool.appState = self
+        EmbeddedProxyRuntime.shared.sync(accounts: accounts)
         downloadManager.onCancelToken = { [weak self] token in
             self?.webViewPool.cancelDownloadToken(token)
         }
@@ -141,6 +142,7 @@ public final class AppState: ObservableObject {
         let inheritProxy = currentAccount?.proxy ?? ""
         let acct = store.addAccount(proxy: inheritProxy)
         accounts = store.accounts
+        EmbeddedProxyRuntime.shared.sync(accounts: accounts)
         switchAccount(id: acct.id)
         return acct
     }
@@ -149,7 +151,8 @@ public final class AppState: ObservableObject {
         let oldProxy = store.findById(updated.id)?.proxy
         store.updateAccount(updated)
         accounts = store.accounts
-        if oldProxy != updated.proxy {
+        let runtimeChanged = EmbeddedProxyRuntime.shared.sync(accounts: accounts)
+        if oldProxy != updated.proxy || runtimeChanged {
             webViewPool.destroyWebView(forAccountId: updated.id)
             if updated.id == currentAccountId {
                 _ = webViewPool.webView(for: updated)
@@ -163,6 +166,7 @@ public final class AppState: ObservableObject {
         AvatarStore.shared.delete(for: id)
         store.deleteAccount(id: id)
         accounts = store.accounts
+        EmbeddedProxyRuntime.shared.sync(accounts: accounts)
         pools = mergedPools.pools
         tasks = taskBoard.listSorted()
         if accounts.isEmpty {
@@ -342,7 +346,7 @@ public final class AppState: ObservableObject {
     public func checkForUpdates(manual: Bool) async {
         store.lastUpdateCheckTimestamp = Date().timeIntervalSince1970
         let current = AppUpdateHelper.currentAppVersion()
-        guard let info = try? await AppUpdateHelper.fetchLatestRelease(proxy: currentAccount?.proxy) else {
+        guard let info = try? await AppUpdateHelper.fetchLatestRelease(proxy: currentAccount?.proxy, accountId: currentAccount?.id) else {
             if manual {
                 showToast(Strings.t("检查更新失败，请稍后重试", "Update check failed", langPref: languagePref))
             }

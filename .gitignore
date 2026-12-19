@@ -18,3 +18,5 @@ xcuserdata/
 # Local Archives & Outputs
 dist/
 版本源码备份/
+Frameworks/
+ProxyCoreGo/out/

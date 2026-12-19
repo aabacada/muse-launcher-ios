@@ -8,7 +8,7 @@ public enum KeychainProxyCrypto {
     private static let prefix = "kc://account/"
 
     public static func hasCredentials(_ proxy: String) -> Bool {
-        proxy.contains("@")
+        proxy.contains("@") || ProxyNodeParser.isTunnelProxy(proxy)
     }
 
     public static func seal(accountId: Int64, proxy: String) -> String {

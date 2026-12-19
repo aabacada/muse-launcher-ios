@@ -27,6 +27,9 @@ public enum AccountBackup {
 
     public static func stripProxyCredentials(_ proxy: String?) -> String {
         guard let proxy, !proxy.isEmpty else { return "" }
+        if ProxyNodeParser.isTunnelProxy(proxy) {
+            return ProxyNodeParser.redact(proxy)
+        }
         guard let atIdx = proxy.firstIndex(of: "@") else { return proxy }
         let head: String
         if let schemeRange = proxy.range(of: "://"), schemeRange.upperBound <= atIdx {

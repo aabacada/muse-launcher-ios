@@ -25,7 +25,14 @@ public enum ProxyProbe {
 
     public static func protocolLabel(_ proxy: String?) -> String {
         guard let proxy else { return "HTTP" }
-        let lower = proxy.lowercased()
+        let trimmed = proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ProxyNodeParser.isTunnelProxy(trimmed) {
+            if case .success(let node) = ProxyNodeParser.parse(trimmed) {
+                return node.protocolLabel
+            }
+            return ProxyNodeParser.detectKind(trimmed).label
+        }
+        let lower = trimmed.lowercased()
         if lower.hasPrefix("socks5://") || lower.hasPrefix("socks://") { return "SOCKS5" }
         if lower.hasPrefix("socks4://") { return "SOCKS4" }
         if lower.hasPrefix("https://") { return "HTTPS" }

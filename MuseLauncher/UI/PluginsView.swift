@@ -136,14 +136,14 @@ public struct PluginsView: View {
     private func loadCatalog() async {
         loadingCatalog = true
         defer { loadingCatalog = false }
-        catalog = (try? await PluginManager.fetchCatalog(proxy: state.currentAccount?.proxy)) ?? []
+        catalog = (try? await PluginManager.fetchCatalog(proxy: state.currentAccount?.proxy, accountId: state.currentAccount?.id)) ?? []
     }
 
     private func installCatalogEntry(_ entry: PluginManager.CatalogEntry) async {
         installingId = entry.id
         defer { installingId = nil }
         do {
-            _ = try await state.pluginManager.downloadAndInstall(entry: entry, proxy: state.currentAccount?.proxy)
+            _ = try await state.pluginManager.downloadAndInstall(entry: entry, proxy: state.currentAccount?.proxy, accountId: state.currentAccount?.id)
             state.refreshPlugins()
             state.showToast(Strings.t("插件安装成功", "Plugin installed", langPref: state.languagePref))
         } catch {

@@ -169,14 +169,14 @@ public enum AppUpdateHelper {
         )
     }
 
-    public static func fetchLatestRelease(proxy: String?) async throws -> ReleaseInfo? {
+    public static func fetchLatestRelease(proxy: String?, accountId: Int64? = nil) async throws -> ReleaseInfo? {
         guard let url = URL(string: releasesAPIURL) else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 12)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("MuseLauncher-iOS/1.0", forHTTPHeaderField: "User-Agent")
+        req.setValue("MuseLauncher-iOS/1.1", forHTTPHeaderField: "User-Agent")
 
         if let proxy, !proxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let proxied = ProxyHelper.makeURLSession(proxy: proxy, timeout: 10)
+            let proxied = ProxyHelper.makeURLSession(proxy: proxy, accountId: accountId, timeout: 10)
             defer { proxied.invalidateAndCancel() }
             if let (data, resp) = try? await proxied.data(for: req),
                let http = resp as? HTTPURLResponse,

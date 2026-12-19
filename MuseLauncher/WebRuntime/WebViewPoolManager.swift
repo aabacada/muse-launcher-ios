@@ -62,7 +62,13 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
     }
 
     public func webView(for account: Account, initialURL: String? = nil) -> WKWebView {
-        let proxySig = account.proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawProxy = account.proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        let proxySig: String
+        if ProxyNodeParser.isTunnelProxy(rawProxy) {
+            proxySig = "\(rawProxy)|\(EmbeddedProxyRuntime.shared.signatureToken(for: account.id))"
+        } else {
+            proxySig = rawProxy
+        }
         if let existing = registry.get(account.id), existing.proxySignature == proxySig {
             if let initialURL, let u = URL(string: initialURL), existing.webView.url?.absoluteString != initialURL {
                 existing.webView.load(URLRequest(url: u))
@@ -75,7 +81,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             destroyWebView(forAccountId: account.id)
         }
 
-        let entry = buildEntry(for: account, proxySignature: proxySig, initialURL: initialURL ?? MuseUrlHelper.startURL)
+        let entry = buildEntry(for: account, rawProxy: rawProxy, proxySignature: proxySig, initialURL: initialURL ?? MuseUrlHelper.startURL)
         let evicted = registry.touchAndEvict(account.id, entry)
         for id in evicted where !shouldProtectInactive(accountId: id) {
             destroyWebView(forAccountId: id)
@@ -240,9 +246,9 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
 
     // MARK: - Construction
 
-    private func buildEntry(for account: Account, proxySignature: String, initialURL: String) -> Entry {
+    private func buildEntry(for account: Account, rawProxy: String, proxySignature: String, initialURL: String) -> Entry {
         let dataStore = WKWebsiteDataStore(forIdentifier: account.dataStoreUUID)
-        if let proxyCfg = ProxyHelper.makeProxyConfiguration(from: proxySignature) {
+        if let proxyCfg = ProxyHelper.makeProxyConfiguration(forAccountId: account.id, from: rawProxy) {
             dataStore.proxyConfigurations = [proxyCfg]
         } else {
             dataStore.proxyConfigurations = []
@@ -492,7 +498,7 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
         let proxy = appState?.store.findById(accId)?.proxy
         let config = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             let save = UIAction(title: Strings.t("保存媒体", "Save Media", langPref: self.appState?.store.languagePref ?? "system"), image: UIImage(systemName: "square.and.arrow.down")) { _ in
-                self.appState?.downloadManager.downloadDirectURL(url, proxy: proxy, customFolderBookmarkBase64: nil)
+                self.appState?.downloadManager.downloadDirectURL(url, proxy: proxy, accountId: accId, customFolderBookmarkBase64: nil)
             }
             let copy = UIAction(title: Strings.t("复制链接", "Copy Link", langPref: self.appState?.store.languagePref ?? "system"), image: UIImage(systemName: "doc.on.doc")) { _ in
                 UIPasteboard.general.string = url.absoluteString
@@ -512,7 +518,8 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
     public func downloadDidFinish(_ download: WKDownload) {
         if let url = download.originalRequest?.url {
             let proxy = appState?.currentAccount?.proxy
-            appState?.downloadManager.downloadDirectURL(url, proxy: proxy, customFolderBookmarkBase64: appState?.store.downloadFolderBookmarkBase64)
+            let accId = appState?.currentAccount?.id
+            appState?.downloadManager.downloadDirectURL(url, proxy: proxy, accountId: accId, customFolderBookmarkBase64: appState?.store.downloadFolderBookmarkBase64)
         }
     }
 }

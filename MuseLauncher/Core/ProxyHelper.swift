@@ -40,6 +40,9 @@ public enum ProxyHelper {
     public static func normalize(_ raw: String) -> String {
         let p = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !p.isEmpty else { return "" }
+        if ProxyNodeParser.isTunnelProxy(p) {
+            return p
+        }
         let lower = p.lowercased()
         if lower.hasPrefix("http://") || lower.hasPrefix("https://")
             || lower.hasPrefix("socks5://") || lower.hasPrefix("socks://")
@@ -93,8 +96,16 @@ public enum ProxyHelper {
     }
 
     /// Builds an iOS 17 `Network.ProxyConfiguration` for `WKWebsiteDataStore` and `URLSession`.
-    public static func makeProxyConfiguration(from raw: String?) -> ProxyConfiguration? {
-        guard let parsed = parse(raw) else { return nil }
+    /// Tunnel proxies (`vless`, `anytls`, `trojan`, etc. or raw JSON) route through the in-process
+    /// sing-box loopback proxy with Fail-Closed leak protection.
+    public static func makeProxyConfiguration(forAccountId accountId: Int64? = nil, from raw: String?) -> ProxyConfiguration? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if ProxyNodeParser.isTunnelProxy(trimmed) {
+            return EmbeddedProxyRuntime.shared.localProxyConfiguration(forAccountId: accountId ?? 0)
+        }
+        guard let parsed = parse(trimmed) else { return nil }
         guard let port = NWEndpoint.Port(rawValue: parsed.port) else { return nil }
         let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(parsed.host), port: port)
         var config: ProxyConfiguration
@@ -111,13 +122,13 @@ public enum ProxyHelper {
     }
 
     /// Creates an ephemeral `URLSession` routed through the specified account proxy (or direct if blank).
-    public static func makeURLSession(proxy: String?, timeout: TimeInterval = 15) -> URLSession {
+    public static func makeURLSession(proxy: String?, accountId: Int64? = nil, timeout: TimeInterval = 15) -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = timeout
         cfg.timeoutIntervalForResource = timeout + 5
         cfg.httpCookieAcceptPolicy = .never
         cfg.httpShouldSetCookies = false
-        if let proxyConfig = makeProxyConfiguration(from: proxy) {
+        if let proxyConfig = makeProxyConfiguration(forAccountId: accountId, from: proxy) {
             cfg.proxyConfigurations = [proxyConfig]
         }
         return URLSession(configuration: cfg)
@@ -147,6 +158,9 @@ public enum ProxyHelper {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return await probeExitIp(session: makeURLSession(proxy: nil, timeout: timeout), protocolLabel: "SYSTEM")
+        }
+        if ProxyNodeParser.isTunnelProxy(trimmed) {
+            return await EmbeddedProxyRuntime.shared.testTunnelNode(trimmed, timeout: timeout)
         }
         guard let parsed = parse(trimmed) else {
             return HealthCheckResult(

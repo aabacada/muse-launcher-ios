@@ -103,4 +103,98 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertEqual(ResourcePolicy.recommendedWebViewCapacity(totalMemoryBytes: 4 * ResourcePolicy.gb, lowPowerOrLowMemory: false), 2)
         XCTAssertEqual(ResourcePolicy.recommendedWebViewCapacity(totalMemoryBytes: 8 * ResourcePolicy.gb, lowPowerOrLowMemory: false), 3)
     }
+
+    func testTunnelNodeParsersAndFailClosedConfig() {
+        // VLESS Reality + Vision
+        let vlessURI = "vless://11111111-1111-1111-1111-111111111111@jp.example.com:443?encryption=none&security=reality&sni=www.microsoft.com&fp=chrome&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=0123abcd&flow=xtls-rprx-vision&type=tcp#JP-Node"
+        XCTAssertTrue(ProxyNodeParser.isTunnelProxy(vlessURI))
+        XCTAssertTrue(KeychainProxyCrypto.hasCredentials(vlessURI))
+        if case .success(let node) = ProxyNodeParser.parse(vlessURI) {
+            XCTAssertEqual(node.kind, .vless)
+            XCTAssertEqual(node.server, "jp.example.com")
+            XCTAssertEqual(node.port, 443)
+            XCTAssertTrue(node.displaySummary.contains("VLESS"))
+            XCTAssertTrue(node.displaySummary.contains("Reality"))
+            XCTAssertEqual(node.outboundDict["flow"] as? String, "xtls-rprx-vision")
+        } else {
+            XCTFail("Failed to parse VLESS Reality URI")
+        }
+
+        // AnyTLS
+        let anytlsURI = "anytls://secret-pass@any.example.com:8443?sni=any.example.com&fp=firefox&idle_session_check_interval=30s&idle_session_timeout=30s&min_idle_session=2#SG-AnyTLS"
+        if case .success(let node) = ProxyNodeParser.parse(anytlsURI) {
+            XCTAssertEqual(node.kind, .anytls)
+            XCTAssertEqual(node.outboundDict["type"] as? String, "anytls")
+            XCTAssertEqual(node.outboundDict["password"] as? String, "secret-pass")
+            XCTAssertEqual(node.outboundDict["min_idle_session"] as? Int, 2)
+        } else {
+            XCTFail("Failed to parse AnyTLS URI")
+        }
+
+        // Trojan gRPC
+        let trojanURI = "trojan://tr-pass@tr.example.com:443?sni=tr.example.com&type=grpc&serviceName=svc#US-Trojan"
+        if case .success(let node) = ProxyNodeParser.parse(trojanURI) {
+            XCTAssertEqual(node.kind, .trojan)
+            XCTAssertEqual(node.transportSummary, "grpc")
+        } else {
+            XCTFail("Failed to parse Trojan URI")
+        }
+
+        // Backup redaction strips secrets from tunnel URIs
+        let redacted = AccountBackup.stripProxyCredentials(vlessURI)
+        XCTAssertFalse(redacted.contains("11111111-1111-1111-1111-111111111111"))
+        XCTAssertFalse(redacted.contains("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
+        XCTAssertFalse(redacted.contains("0123abcd"))
+
+        // Shadowsocks SIP002
+        let ssCred = Data("aes-256-gcm:my-ss-pass".utf8).base64EncodedString()
+        let ssURI = "ss://\(ssCred)@ss.example.com:8388#SS"
+        if case .success(let ssNode) = ProxyNodeParser.parse(ssURI) {
+            XCTAssertEqual(ssNode.kind, .shadowsocks)
+            XCTAssertEqual(ssNode.outboundDict["method"] as? String, "aes-256-gcm")
+        } else {
+            XCTFail("Failed to parse SS URI")
+        }
+
+        // VMess JSON
+        let vmessPayload = Data("{\"add\":\"vm.example.com\",\"port\":\"443\",\"id\":\"33333333-3333-3333-3333-333333333333\",\"aid\":0,\"net\":\"ws\",\"path\":\"/vm\",\"tls\":\"tls\",\"sni\":\"vm.example.com\",\"ps\":\"VM\"}".utf8).base64EncodedString()
+        if case .success(let vmNode) = ProxyNodeParser.parse("vmess://\(vmessPayload)") {
+            XCTAssertEqual(vmNode.kind, .vmess)
+            XCTAssertEqual(vmNode.server, "vm.example.com")
+        } else {
+            XCTFail("Failed to parse VMess URI")
+        }
+
+        // Hysteria2 & TUIC
+        if case .success(let hyNode) = ProxyNodeParser.parse("hy2://hy-pass@hy.example.com:443?sni=hy.example.com&obfs=salamander&obfs-password=op#HY2") {
+            XCTAssertEqual(hyNode.kind, .hysteria2)
+        } else {
+            XCTFail("Failed to parse Hysteria2 URI")
+        }
+        if case .success(let tuicNode) = ProxyNodeParser.parse("tuic://44444444-4444-4444-4444-444444444444:tp@tuic.example.com:443?sni=tuic.example.com&congestion_control=bbr#TUIC") {
+            XCTAssertEqual(tuicNode.kind, .tuic)
+        } else {
+            XCTFail("Failed to parse TUIC URI")
+        }
+
+        // Raw JSON & real sing-box core validation in Simulator
+        let rawJSON = "{\"type\":\"anytls\",\"server\":\"any.example.com\",\"server_port\":443,\"password\":\"pw\",\"tls\":{\"enabled\":true,\"server_name\":\"any.example.com\"}}"
+        guard case .success(let vlessNode) = ProxyNodeParser.parse(vlessURI),
+              case .success(let anyNode) = ProxyNodeParser.parse(rawJSON) else {
+            return XCTFail("Failed to parse nodes for config generation")
+        }
+        guard let cfg = ProxyNodeParser.buildMultiAccountSingBoxConfig(
+            listenPort: 18088,
+            sessionSecret: "unit-test-secret",
+            accountOutbounds: [(1, vlessNode.outboundDict), (2, anyNode.outboundDict)]
+        ) else {
+            return XCTFail("Failed to build multi-account sing-box config")
+        }
+        XCTAssertTrue(cfg.contains("\"action\":\"reject\""))
+        XCTAssertFalse(cfg.contains("\"type\":\"direct\""))
+
+        if EmbeddedProxyRuntime.shared.isCoreLinked {
+            XCTAssertNil(EmbeddedProxyRuntime.shared.validateConfig(cfg), "sing-box core rejected generated config")
+        }
+    }
 }

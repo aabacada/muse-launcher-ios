@@ -184,6 +184,7 @@ public struct GlobalSettingsView: View {
                         if let list = pendingImportAccounts {
                             state.store.importAccounts(list)
                             state.accounts = state.store.accounts
+                            EmbeddedProxyRuntime.shared.sync(accounts: state.accounts)
                             state.showToast(zh ? "备份导入成功" : "Backup imported")
                         }
                     },

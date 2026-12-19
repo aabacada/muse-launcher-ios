@@ -24,6 +24,70 @@ jobs:
           ls -d /Applications/Xcode*.app || true
           xcodebuild -version
 
+      - name: Setup Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: ProxyCoreGo/go.sum
+
+      - name: Test Go sing-box core
+        run: |
+          cd ProxyCoreGo
+          CGO_ENABLED=0 go test -v -tags "with_utls,with_quic" ./...
+
+      - name: Build MuseProxyCore.xcframework (ios-arm64 + sim-arm64)
+        run: |
+          set -euo pipefail
+          rm -rf ProxyCoreGo/out Frameworks/MuseProxyCore.xcframework
+          mkdir -p ProxyCoreGo/out/ios-arm64/headers ProxyCoreGo/out/sim-arm64/headers Frameworks
+
+          IOS_SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          IOS_CC=$(xcrun --sdk iphoneos --find clang)
+          SIM_SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          SIM_CC=$(xcrun --sdk iphonesimulator --find clang)
+
+          echo "=== Building ios-arm64 static archive ==="
+          (
+            cd ProxyCoreGo
+            CGO_ENABLED=1 GOOS=ios GOARCH=arm64 \
+            CC="$IOS_CC" \
+            CGO_CFLAGS="-isysroot $IOS_SDK -arch arm64 -mios-version-min=17.0" \
+            CGO_LDFLAGS="-isysroot $IOS_SDK -arch arm64 -mios-version-min=17.0" \
+            go build -buildmode=c-archive -trimpath -ldflags="-s -w" \
+              -tags "with_utls,with_quic" \
+              -o out/ios-arm64/libMuseProxyCore.a .
+          )
+
+          echo "=== Building iphonesimulator-arm64 static archive ==="
+          (
+            cd ProxyCoreGo
+            CGO_ENABLED=1 GOOS=ios GOARCH=arm64 \
+            CC="$SIM_CC" \
+            CGO_CFLAGS="-isysroot $SIM_SDK -arch arm64 -mios-simulator-version-min=17.0" \
+            CGO_LDFLAGS="-isysroot $SIM_SDK -arch arm64 -mios-simulator-version-min=17.0" \
+            go build -buildmode=c-archive -trimpath -ldflags="-s -w" \
+              -tags "with_utls,with_quic" \
+              -o out/sim-arm64/libMuseProxyCore.a .
+          )
+
+          for SLICE in ios-arm64 sim-arm64; do
+            cp "ProxyCoreGo/out/$SLICE/libMuseProxyCore.h" "ProxyCoreGo/out/$SLICE/headers/"
+            cat > "ProxyCoreGo/out/$SLICE/headers/module.modulemap" <<'EOF'
+          module MuseProxyCore {
+              header "libMuseProxyCore.h"
+              export *
+          }
+          EOF
+          done
+
+          xcodebuild -create-xcframework \
+            -library ProxyCoreGo/out/ios-arm64/libMuseProxyCore.a -headers ProxyCoreGo/out/ios-arm64/headers \
+            -library ProxyCoreGo/out/sim-arm64/libMuseProxyCore.a -headers ProxyCoreGo/out/sim-arm64/headers \
+            -output Frameworks/MuseProxyCore.xcframework
+
+          ls -lh Frameworks/MuseProxyCore.xcframework
+          du -sh ProxyCoreGo/out/ios-arm64/libMuseProxyCore.a ProxyCoreGo/out/sim-arm64/libMuseProxyCore.a
+
       - name: Install XcodeGen
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then

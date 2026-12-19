@@ -66,36 +66,91 @@ public struct AccountConfigView: View {
                 Section(
                     header: Text(zh ? "独立代理" : "Per-Account Proxy"),
                     footer: Text(zh
-                        ? "留空跟随系统网络 / VPN。支持 http://、https://、socks5:// 及 user:pass@ 账密（加密存于 Keychain）。修改代理后需测活通过才允许保存。"
-                        : "Leave blank to follow system/TUN network. Supports http://, https://, socks5:// with optional user:pass@ stored in Keychain. Non-empty proxy must pass health check before saving.")
+                        ? "留空跟随系统网络 / VPN。支持 http://、https://、socks5://，以及直贴 vless://、anytls://、trojan://、ss://、vmess://、hysteria2://、tuic:// 或 sing-box outbound JSON（{...}）。内置 sing-box 内核无需 VPN 权限，配置加密存于 Keychain，断线严格阻断防 IP 泄漏。修改后需测活通过才允许保存。"
+                        : "Leave blank to follow system/TUN network. Supports http://, https://, socks5://, plus direct vless://, anytls://, trojan://, ss://, vmess://, hysteria2://, tuic:// or sing-box outbound JSON ({...}). In-process sing-box needs no VPN entitlement, encrypts secrets in Keychain, and fails closed to prevent IP leaks. Changed proxies must pass health check before saving.")
                 ) {
-                    TextField("http://user:pass@host:port", text: $draft.proxy)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .onChange(of: draft.proxy) { _, _ in
-                            testResult = nil
-                        }
+                    TextField(
+                        zh ? "代理地址 / 节点链接 / sing-box JSON" : "Proxy URL / Node URI / sing-box JSON",
+                        text: $draft.proxy,
+                        axis: .vertical
+                    )
+                    .lineLimit(1...4)
+                    .font(.system(.footnote, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onChange(of: draft.proxy) { _, _ in
+                        testResult = nil
+                    }
 
-                    HStack(spacing: 12) {
+                    // Live node summary preview for tunnel URIs / raw JSON
+                    let trimmedDraft = draft.proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if ProxyNodeParser.isTunnelProxy(trimmedDraft) {
+                        switch ProxyNodeParser.parse(trimmedDraft) {
+                        case .success(let node):
+                            HStack(spacing: 6) {
+                                Image(systemName: "shield.lefthalf.filled")
+                                    .foregroundColor(.blue)
+                                Text(node.displaySummary)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(2)
+                            }
+                        case .failure(let err):
+                            HStack(spacing: 6) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundColor(.red)
+                                Text(err.localizedDescription)
+                                    .font(.caption2)
+                                    .foregroundColor(.red)
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        Button {
+                            if let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
+                                draft.proxy = clip
+                                testResult = nil
+                            }
+                        } label: {
+                            Label(zh ? "粘贴" : "Paste", systemImage: "doc.on.clipboard")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .disabled(isProbing || isTesting)
+
                         Button {
                             Task { await probeLocalPorts() }
                         } label: {
-                            HStack {
-                                if isProbing { ProgressView().scaleEffect(0.75) }
-                                Text(zh ? "探测本机端口" : "Probe Local Ports")
+                            HStack(spacing: 4) {
+                                if isProbing { ProgressView().scaleEffect(0.7) }
+                                Text(zh ? "探测端口" : "Probe")
+                                    .font(.caption.weight(.semibold))
                             }
                         }
                         .disabled(isProbing || isTesting)
+
+                        if !trimmedDraft.isEmpty {
+                            Button(role: .destructive) {
+                                draft.proxy = ""
+                                testResult = nil
+                                lastTestedProxy = nil
+                            } label: {
+                                Text(zh ? "清空" : "Clear")
+                                    .font(.caption)
+                            }
+                            .disabled(isProbing || isTesting)
+                        }
 
                         Spacer()
 
                         Button {
                             Task { await runProxyTest() }
                         } label: {
-                            HStack {
-                                if isTesting { ProgressView().scaleEffect(0.75) }
-                                Text(zh ? "测活" : "Test Proxy")
+                            HStack(spacing: 4) {
+                                if isTesting { ProgressView().scaleEffect(0.7) }
+                                Text(zh ? "测活" : "Test")
+                                    .font(.caption.weight(.semibold))
                             }
                         }
                         .buttonStyle(.borderedProminent)
