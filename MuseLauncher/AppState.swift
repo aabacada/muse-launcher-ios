@@ -47,6 +47,9 @@ public final class AppState: ObservableObject {
     @Published public var appLockEnabled: Bool = false
     @Published public var appLockHint: String = ""
     @Published public var isAppLocked: Bool = false
+    @Published public var blockWebRTC: Bool = true
+    private var lastBackgroundEnteredAt: Date?
+    private var isReactivatingProxy: Bool = false
     @Published public var canGoBack: Bool = false
     @Published public var canGoForward: Bool = false
     @Published public var startupMode: String = AccountsStore.startupModeLastUsed
@@ -113,6 +116,7 @@ public final class AppState: ObservableObject {
         self.appLockEnabled = appLock.isEnabled
         self.appLockHint = appLock.passwordHint
         self.isAppLocked = appLock.isEnabled
+        self.blockWebRTC = store.blockWebRTC
         self.isFullscreen = store.isFullscreen
         self.themeMode = store.themeMode
         self.languagePref = store.languagePref
@@ -149,6 +153,11 @@ public final class AppState: ObservableObject {
 
         webViewPool.appState = self
         EmbeddedProxyRuntime.shared.sync(accounts: accounts)
+        EmbeddedProxyRuntime.shared.startNetworkMonitorIfNeeded { [weak self] in
+            Task { @MainActor in
+                await self?.reactivateProxyIfNeeded(force: true, reason: "network")
+            }
+        }
         downloadManager.onCancelToken = { [weak self] token in
             self?.webViewPool.cancelDownloadToken(token)
         }
@@ -509,6 +518,68 @@ public final class AppState: ObservableObject {
         appLockHint = ""
         isAppLocked = false
         return true
+    }
+
+    // MARK: - WebRTC Leak Protection & Proxy Recovery
+
+    public func setBlockWebRTC(_ enabled: Bool) {
+        blockWebRTC = enabled
+        store.blockWebRTC = enabled
+        webViewPool.destroyAllWebViews()
+        if !isBlankStartScreen && !isAppLocked, let acct = currentAccount {
+            _ = webViewPool.webView(for: acct)
+            webViewPool.syncNavigationStateToAppState(accountId: acct.id)
+        }
+    }
+
+    public func noteDidEnterBackground() {
+        lastBackgroundEnteredAt = Date()
+    }
+
+    public func handleReturnToForeground() {
+        let elapsed = lastBackgroundEnteredAt.map { Date().timeIntervalSince($0) } ?? 0
+        lastBackgroundEnteredAt = nil
+        LocalLoopbackServer.shared.startIfNeeded()
+        Task {
+            await self.reactivateProxyIfNeeded(force: elapsed >= 15, reason: "foreground")
+        }
+    }
+
+    public func reactivateProxyIfNeeded(force: Bool, reason: String) async {
+        guard !isReactivatingProxy else { return }
+        isReactivatingProxy = true
+        defer { isReactivatingProxy = false }
+
+        let currentAccounts = accounts
+        let result = await Task.detached(priority: .userInitiated) {
+            EmbeddedProxyRuntime.shared.reactivateIfNeeded(accounts: currentAccounts, forceRestart: force)
+        }.value
+
+        switch result {
+        case .restartedSamePort:
+            if reason == "manual" || reason == "foreground" {
+                showToast(Strings.t("内置代理已自动重新激活", "Embedded proxy reactivated", langPref: languagePref))
+            }
+        case .restartedNewPort:
+            webViewPool.destroyTunnelWebViews(accounts: accounts)
+            if !isBlankStartScreen && !isAppLocked,
+               let acct = currentAccount,
+               ProxyNodeParser.isTunnelProxy(acct.proxy) {
+                _ = webViewPool.webView(for: acct)
+                webViewPool.syncNavigationStateToAppState(accountId: acct.id)
+            }
+            showToast(Strings.t("代理端口已刷新并重新连接", "Proxy port refreshed and reconnected", langPref: languagePref))
+        case .failed(let msg):
+            showToast(Strings.t("代理重连失败：\(msg)", "Proxy reconnect failed: \(msg)", langPref: languagePref))
+        case .healthy:
+            if reason == "manual" {
+                showToast(Strings.t("内置代理运行正常", "Embedded proxy is healthy", langPref: languagePref))
+            }
+        case .notNeeded:
+            if reason == "manual" {
+                showToast(Strings.t("当前没有使用内置隧道代理的账号", "No tunnel proxy accounts configured", langPref: languagePref))
+            }
+        }
     }
 
     public func setAutoApproveLevel(_ level: Int) {

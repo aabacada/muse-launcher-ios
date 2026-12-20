@@ -2,6 +2,12 @@
 
 基于 **iOS 17.0+** 原生 **Swift / SwiftUI + WKWebView** 开发的多账号/多站点隔离浏览器（原 Muse Launcher iOS 版，继承底层数据容器与代理能力，覆盖安装无损保留旧账号与登录态）。
 
+## v1.3.2 新增特性
+
+- **修复 `antigravity.google.com` 图标字体误译并补全反馈弹窗汉化**：运行时向汉化引擎注入图标字体守卫（识别 Material Symbols / Google Symbols / `getComputedStyle.fontFamily`），彻底解决顶部 `feedback` 变「反」、弹窗 `info` 变「说」的问题；同时补全网页版「发送反馈」弹窗中文词条。
+- **全局禁止 WebRTC 防 IP 泄露（默认开启）**：在 `WKWebView` 主页面与隐藏 `iframe` 文档启动阶段屏蔽 `RTCPeerConnection` / `webkitRTCPeerConnection` 等 WebRTC 接口，防止绕过代理泄露真实本地与公网 IP；全局设置提供开关（保留麦克风语音能力）。
+- **后台返回与网络切换自动激活代理**：新增 `127.0.0.1` 回环端口存活探测、退后台时长检测与 `NWPathMonitor` 网络切换监听，回前台自动热重启 `sing-box`（优先复用原端口不丢网页状态），同步恢复 `LocalLoopbackServer` 并在设置页提供「重新激活内置代理」按钮。
+
 ## v1.3.1 新增特性
 
 - **顶部地址栏全局书签**：在「首页」按钮右侧新增书签按钮（当前页已收藏时亮起实心图标），弹出面板支持一键收藏当前网页、手动添加、编辑、拖动排序与删除，全 App 所有账号通用。

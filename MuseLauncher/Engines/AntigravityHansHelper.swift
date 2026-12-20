@@ -91,115 +91,74 @@ public enum AntigravityHansHelper {
         """
     }
 
-    /// Keeps the top-bar "Send Feedback" button untranslated and icon-only (no text squeezing narrow mobile bars).
-    public static func buildFeedbackIconOnlyScript() -> String {
+    /// Detects Material Symbols / Google Symbols / icon font elements so ligatures like
+    /// `feedback` or `info` are never translated into truncated Chinese characters (`反` / `说`).
+    public static func buildIconFontGuardScript() -> String {
         """
         (function(){
-          try {
-            var styleId = 'webmulti-agy-feedback-style';
-            if (!document.getElementById(styleId)) {
-              var st = document.createElement('style');
-              st.id = styleId;
-              st.textContent =
-                '[data-webmulti-fb-label="1"]{display:none!important;}' +
-                '[data-webmulti-fb-btn="1"]{gap:0!important;padding-left:6px!important;padding-right:6px!important;min-width:auto!important;}' +
-                '[data-webmulti-fb-direct="1"]{font-size:0!important;line-height:0!important;gap:0!important;padding-left:6px!important;padding-right:6px!important;min-width:auto!important;}' +
-                '[data-webmulti-fb-direct="1"] svg,[data-webmulti-fb-direct="1"] img{font-size:16px!important;}';
-              var parent = document.head || document.documentElement;
-              if (parent) parent.appendChild(st);
-            }
-
-            if (window.__webmultiAgyFeedbackInstalled === true) return;
-            window.__webmultiAgyFeedbackInstalled = true;
-
-            var FB_RE = /^(?:send\\s*feedback|发送反馈)$/i;
-            var ICON_SEL = 'svg,img,[class*="icon"],[class*="symbol"],.material-icons,.material-symbols-outlined,.google-symbols';
-            var TOPBAR_SEL = 'header,nav,[class*="titlebar"],[class*="topbar"],[class*="header"]';
-
-            function isTopBar(el) {
-              if (el.closest && el.closest(TOPBAR_SEL)) return true;
-              try {
-                var r = el.getBoundingClientRect();
-                return r && r.height > 0 && r.top >= 0 && r.top < 110;
-              } catch (e) {
-                return false;
+          if (typeof window.__webmultiIsIconFontNode === 'function') return;
+          var ICON_CLS = '.material-icons,.material-icons-outlined,.material-icons-round,.material-icons-sharp,.material-icons-two-tone,.material-symbols,.material-symbols-outlined,.material-symbols-rounded,.material-symbols-sharp,.google-symbols,.google-material-icons,[class*="material-symbols"],[class*="material-icons"],[class*="google-symbols"],[class*="codicon"],mat-icon,mwc-icon,md-icon,google-icon';
+          var ICON_FONT_RE = /material\\s*(?:symbols|icons)|google\\s*(?:symbols|material\\s*icons)|symbols\\s*(?:outlined|rounded|sharp)|codicon|icomoon|font\\s*awesome|fontawesome/i;
+          window.__webmultiIsIconFontNode = function(node) {
+            try {
+              var el = node && node.nodeType === 1 ? node : (node && node.parentElement);
+              if (!el) return false;
+              if (el.closest && el.closest(ICON_CLS)) return true;
+              if (typeof window.getComputedStyle === 'function') {
+                var ff = window.getComputedStyle(el).fontFamily || '';
+                if (ff && ICON_FONT_RE.test(ff)) return true;
               }
-            }
-
-            function scanFeedbackButtons() {
-              try {
-                var nodes = document.querySelectorAll('button,a,[role="button"]');
-                for (var i = 0; i < nodes.length; i++) {
-                  var el = nodes[i];
-                  if (!isTopBar(el)) continue;
-                  var hasIcon = el.querySelector && el.querySelector(ICON_SEL);
-                  if (!hasIcon) continue;
-                  var fullText = (el.textContent || '').trim();
-                  if (!FB_RE.test(fullText)) continue;
-
-                  el.setAttribute('data-webmulti-fb-btn', '1');
-                  var curAria = (el.getAttribute('aria-label') || '').trim();
-                  if (!curAria || FB_RE.test(curAria)) el.setAttribute('aria-label', 'Send Feedback');
-                  var curTitle = (el.getAttribute('title') || '').trim();
-                  if (!curTitle || FB_RE.test(curTitle)) el.setAttribute('title', 'Send Feedback');
-
-                  var hasDirectText = false;
-                  var kids = el.childNodes || [];
-                  for (var j = 0; j < kids.length; j++) {
-                    var ch = kids[j];
-                    if (ch.nodeType === 3) {
-                      var t = (ch.nodeValue || '').trim();
-                      if (t && FB_RE.test(t)) hasDirectText = true;
-                    } else if (ch.nodeType === 1) {
-                      var kt = (ch.textContent || '').trim();
-                      var chHasIcon = (ch.matches && ch.matches(ICON_SEL)) || (ch.querySelector && ch.querySelector(ICON_SEL));
-                      if (!chHasIcon && kt && FB_RE.test(kt)) {
-                        ch.setAttribute('data-webmulti-fb-label', '1');
-                      }
-                    }
-                  }
-                  if (hasDirectText) {
-                    el.setAttribute('data-webmulti-fb-direct', '1');
-                  }
-                }
-              } catch (e) {}
-            }
-
-            var scheduled = false;
-            function scheduleScan() {
-              if (scheduled) return;
-              scheduled = true;
-              setTimeout(function() {
-                scheduled = false;
-                scanFeedbackButtons();
-              }, 80);
-            }
-
-            scanFeedbackButtons();
-            if (typeof MutationObserver === 'function') {
-              var obs = new MutationObserver(scheduleScan);
-              var target = document.documentElement || document.body;
-              if (target) obs.observe(target, { childList: true, subtree: true, characterData: true });
-            }
-          } catch (e) {}
+            } catch (e) {}
+            return false;
+          };
         })();
         """
     }
 
-    private static func buildCustomKeepListScript() -> String {
+    /// Patches the overlay engine's `shouldSkipSubtree` hook at injection time so both
+    /// bundled and online-updated dictionaries skip icon font ligature nodes.
+    public static func patchOverlayForWeb(_ overlayJS: String) -> String {
+        let marker = "function shouldSkipSubtree(node) {"
+        guard let range = overlayJS.range(of: marker) else {
+            return overlayJS
+        }
+        let replacement = marker + "\n  if (window.__webmultiIsIconFontNode && window.__webmultiIsIconFontNode(node)) return true;"
+        return overlayJS.replacingCharacters(in: range, with: replacement)
+    }
+
+    /// Supplies Chinese translations for Antigravity Web feedback modal strings not yet
+    /// covered by the upstream desktop dictionary.
+    public static func buildWebCustomTranslationsScript() -> String {
         """
         (function(){
           try {
-            var keep = [['Send Feedback', '']];
+            var extras = [
+              ['Send feedback', '发送反馈'],
+              ["What's the issue?", '遇到了什么问题？'],
+              ['Tell us more', '请详细说明'],
+              ['We may email you for more information or updates', '我们可能会通过电子邮件与您联系，以获取更多信息或同步进展'],
+              ['A diagnostics file will be attached with page logs. To include agent details, open the conversation before sending feedback.', '提交时将附带包含页面日志的诊断文件。如需包含智能体详情，请先打开对应对话再发送反馈。'],
+              ['Bug report', '问题反馈'],
+              ['Feature request', '功能建议'],
+              ['General feedback', '一般反馈'],
+              ['All conversations', '全部对话']
+            ];
             var cur = Array.isArray(window.__antigravityZhCustom) ? window.__antigravityZhCustom : [];
-            var has = false;
+            var seen = {};
             for (var i = 0; i < cur.length; i++) {
-              if (Array.isArray(cur[i]) && String(cur[i][0] || '').trim().toLowerCase() === 'send feedback') {
-                has = true;
-                break;
+              if (Array.isArray(cur[i])) {
+                seen[String(cur[i][0] || '').trim().toLowerCase()] = true;
               }
             }
-            if (!has) window.__antigravityZhCustom = cur.concat(keep);
+            var merged = cur.slice();
+            for (var j = 0; j < extras.length; j++) {
+              var k = extras[j][0].trim().toLowerCase();
+              if (!seen[k]) {
+                seen[k] = true;
+                merged.push(extras[j]);
+              }
+            }
+            window.__antigravityZhCustom = merged;
           } catch (e) {}
         })();
         """
@@ -230,14 +189,13 @@ public enum AntigravityHansHelper {
         keepEnglishLabels: Bool,
         forceReinstall: Bool = false
     ) -> String? {
-        let feedbackIconOnly = buildFeedbackIconOnlyScript()
-        let customKeepList = buildCustomKeepListScript()
+        let iconGuard = buildIconFontGuardScript()
+        let customTranslations = buildWebCustomTranslationsScript()
+        let hideUI = buildHideDesktopUIScript()
 
         if !enabled && !forceReinstall {
             return """
-            \(customKeepList)
-            \(buildHideDesktopUIScript())
-            \(feedbackIconOnly)
+            \(hideUI)
             \(buildSyncPreferencesScript(enabled: false, keepEnglishLabels: keepEnglishLabels))
             """
         }
@@ -246,13 +204,14 @@ public enum AntigravityHansHelper {
             return nil
         }
 
+        let patchedOverlay = patchOverlayForWeb(overlayJS)
         let langVal = enabled ? "zh" : "en"
         let labelsVal = keepEnglishLabels ? "1" : "0"
-        let hideUI = buildHideDesktopUIScript()
 
         if forceReinstall {
             return """
-            \(customKeepList)
+            \(iconGuard)
+            \(customTranslations)
             (function(){
               try {
                 window.localStorage && window.localStorage.setItem('antigravityHansLang', '\(langVal)');
@@ -261,13 +220,13 @@ public enum AntigravityHansHelper {
               } catch (e) {}
             })();
             \(hideUI)
-            \(feedbackIconOnly)
-            \(overlayJS)
+            \(patchedOverlay)
             """
         }
 
         return """
-        \(customKeepList)
+        \(iconGuard)
+        \(customTranslations)
         (function(){
           try {
             window.localStorage && window.localStorage.setItem('antigravityHansLang', '\(langVal)');
@@ -275,11 +234,10 @@ public enum AntigravityHansHelper {
           } catch (e) {}
         })();
         \(hideUI)
-        \(feedbackIconOnly)
         if (window.__antigravityZhPatchInstalled === true) {
           \(buildSyncPreferencesScript(enabled: enabled, keepEnglishLabels: keepEnglishLabels))
         } else {
-          \(overlayJS)
+          \(patchedOverlay)
         }
         """
     }

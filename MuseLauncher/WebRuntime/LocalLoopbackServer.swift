@@ -35,10 +35,22 @@ public final class LocalLoopbackServer {
             params.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
             let nwListener = try NWListener(using: params)
             nwListener.stateUpdateHandler = { [weak self] state in
-                if case .ready = state, let actualPort = nwListener.port?.rawValue {
+                switch state {
+                case .ready:
+                    if let actualPort = nwListener.port?.rawValue {
+                        self?.lock.lock()
+                        self?.port = actualPort
+                        self?.lock.unlock()
+                    }
+                case .failed, .cancelled:
                     self?.lock.lock()
-                    self?.port = actualPort
+                    if self?.listener === nwListener {
+                        self?.listener = nil
+                        self?.port = 0
+                    }
                     self?.lock.unlock()
+                default:
+                    break
                 }
             }
             nwListener.newConnectionHandler = { [weak self] conn in

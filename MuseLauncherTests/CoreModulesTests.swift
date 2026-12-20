@@ -374,13 +374,31 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertEqual(MuseUrlHelper.externalAppDisplayName(for: URL(string: "twitter://post")!, chinese: true), "X (Twitter)")
         XCTAssertEqual(MuseUrlHelper.externalAppDisplayName(for: URL(string: "https://apps.apple.com/app/id1")!, chinese: true), "App Store")
 
-        // Antigravity top-bar Send Feedback icon-only preservation
-        let fbScript = AntigravityHansHelper.buildFeedbackIconOnlyScript()
-        XCTAssertTrue(fbScript.contains("data-webmulti-fb-label"))
-        XCTAssertTrue(fbScript.contains("data-webmulti-fb-direct"))
-        let disabledInject = AntigravityHansHelper.buildInjectScript(enabled: false, keepEnglishLabels: false) ?? ""
-        XCTAssertTrue(disabledInject.contains("Send Feedback"))
-        XCTAssertTrue(disabledInject.contains("webmulti-agy-feedback-style"))
+        // Antigravity icon font guard & web feedback modal translations
+        let iconGuard = AntigravityHansHelper.buildIconFontGuardScript()
+        XCTAssertTrue(iconGuard.contains("material-symbols"))
+        XCTAssertTrue(iconGuard.contains("google-symbols"))
+        XCTAssertTrue(iconGuard.contains("getComputedStyle"))
+        let patched = AntigravityHansHelper.patchOverlayForWeb("function shouldSkipSubtree(node) {\n  return false;\n}")
+        XCTAssertTrue(patched.contains("__webmultiIsIconFontNode"))
+        let webExtras = AntigravityHansHelper.buildWebCustomTranslationsScript()
+        XCTAssertTrue(webExtras.contains("What's the issue?"))
+        XCTAssertTrue(webExtras.contains("发送反馈"))
+
+        // WebRTC block shim & default setting
+        let rtcScript = WebViewBridgeShims.webRTCBlockScript()
+        XCTAssertTrue(rtcScript.contains("RTCPeerConnection"))
+        XCTAssertTrue(rtcScript.contains("webkitRTCPeerConnection"))
+        XCTAssertTrue(rtcScript.contains("HTMLIFrameElement"))
+        let rtcKV = InMemoryKeyValueStore()
+        let rtcStore = AccountsStore(store: rtcKV, useKeychain: false)
+        XCTAssertTrue(rtcStore.blockWebRTC)
+        rtcStore.blockWebRTC = false
+        XCTAssertFalse(rtcStore.blockWebRTC)
+
+        // Embedded proxy loopback health probe & reactivation guard
+        XCTAssertFalse(EmbeddedProxyRuntime.shared.isLoopbackPortReachable(9, timeoutMs: 100))
+        XCTAssertEqual(EmbeddedProxyRuntime.shared.reactivateIfNeeded(accounts: []), .notNeeded)
 
         // App Lock Manager (salted SHA-256 + hint + verify + change + disable)
         let lockKV = InMemoryKeyValueStore()

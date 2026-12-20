@@ -4,6 +4,59 @@ import Foundation
 /// (`MuseDownload`, `MuseTask`, `MusePool`, `MuseFuelNative`, `__MuseHostNative`) as upstream Android.
 public enum WebViewBridgeShims {
 
+    /// Blocks WebRTC ICE/STUN peer connections across the main page and iframes to prevent
+    /// real local/public IP leaks bypassing WKWebView HTTP/SOCKS5 proxies.
+    /// Keeps `navigator.mediaDevices.getUserMedia` intact for microphone voice input.
+    public static func webRTCBlockScript() -> String {
+        """
+        (function(){
+          var blocked = [
+            'RTCPeerConnection',
+            'webkitRTCPeerConnection',
+            'mozRTCPeerConnection',
+            'RTCDataChannel',
+            'RTCSessionDescription',
+            'RTCIceCandidate',
+            'RTCIceGatherer',
+            'RTCStatsReport'
+          ];
+          function lockWindow(win) {
+            if (!win) return;
+            for (var i = 0; i < blocked.length; i++) {
+              var name = blocked[i];
+              try {
+                Object.defineProperty(win, name, {
+                  get: function() { return undefined; },
+                  set: function() {},
+                  configurable: false,
+                  enumerable: false
+                });
+              } catch (e) {
+                try { win[name] = undefined; } catch (e2) {}
+              }
+            }
+          }
+          lockWindow(window);
+          try {
+            var iframeProto = HTMLIFrameElement && HTMLIFrameElement.prototype;
+            if (iframeProto) {
+              var desc = Object.getOwnPropertyDescriptor(iframeProto, 'contentWindow');
+              if (desc && typeof desc.get === 'function') {
+                Object.defineProperty(iframeProto, 'contentWindow', {
+                  get: function() {
+                    var cw = desc.get.call(this);
+                    try { lockWindow(cw); } catch (e) {}
+                    return cw;
+                  },
+                  configurable: true
+                });
+              }
+            }
+          } catch (e) {}
+        })();
+        """
+    }
+
     public static func accountBridgeShimScript(navigatorLanguage: String) -> String {
         let jsLang = ScriptResources.jsonQuote(navigatorLanguage)
         return """

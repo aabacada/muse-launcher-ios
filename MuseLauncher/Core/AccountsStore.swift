@@ -86,6 +86,7 @@ public final class AccountsStore {
     private static let keyStartupAccountId = "settings.startup_account_id"
     private static let keyAntigravityHansEnabled = "settings.antigravity_hans_enabled"
     private static let keyAntigravityKeepEnglishLabels = "settings.antigravity_keep_english_labels"
+    private static let keyBlockWebRTC = "settings.block_webrtc"
 
     private let kv: KeyValueStore
     private let useKeychain: Bool
@@ -448,6 +449,11 @@ public final class AccountsStore {
     public var antigravityKeepEnglishLabels: Bool {
         get { kv.bool(forKey: Self.keyAntigravityKeepEnglishLabels) ?? false }
         set { kv.set(newValue, forKey: Self.keyAntigravityKeepEnglishLabels) }
+    }
+
+    public var blockWebRTC: Bool {
+        get { kv.bool(forKey: Self.keyBlockWebRTC) ?? true }
+        set { kv.set(newValue, forKey: Self.keyBlockWebRTC) }
     }
 
     public static func appSupportDirectory() -> URL {

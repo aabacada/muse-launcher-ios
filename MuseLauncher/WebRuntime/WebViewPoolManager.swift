@@ -127,6 +127,19 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         try? await WKWebsiteDataStore.remove(forIdentifier: uuid)
     }
 
+    public func destroyAllWebViews() {
+        for id in Array(registry.snapshot().keys) {
+            destroyWebView(forAccountId: id)
+        }
+    }
+
+    public func destroyTunnelWebViews(accounts: [Account]) {
+        let tunnelIds = Set(accounts.filter { ProxyNodeParser.isTunnelProxy($0.proxy) }.map(\.id))
+        for id in Array(registry.snapshot().keys) where tunnelIds.contains(id) {
+            destroyWebView(forAccountId: id)
+        }
+    }
+
     public func reloadAccount(id: Int64) {
         guard let entry = registry.peek(id) else { return }
         entry.webView.reload()
@@ -375,6 +388,13 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
 
         let ucc = WKUserContentController()
+        if appState?.blockWebRTC ?? true {
+            ucc.addUserScript(WKUserScript(
+                source: WebViewBridgeShims.webRTCBlockScript(),
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            ))
+        }
         let lang = LocaleHelper.navigatorLanguage(pref: appState?.store.languagePref)
         ucc.addUserScript(WKUserScript(
             source: WebViewBridgeShims.accountBridgeShimScript(navigatorLanguage: lang),

@@ -23,6 +23,7 @@ public struct GlobalSettingsView: View {
     @State private var hansVersionLabel = AntigravityHansHelper.currentVersionLabel()
     @State private var hansHasCache = AntigravityHansHelper.hasCachedUpdate()
     @State private var passwordSheetMode: AppPasswordConfigSheet.Mode?
+    @State private var reconnectingProxy = false
 
     public init() {}
 
@@ -63,13 +64,18 @@ public struct GlobalSettingsView: View {
                 }
 
                 Section(
-                    header: Text(zh ? "应用密码锁" : "App Passcode Lock"),
+                    header: Text(zh ? "安全与隐私" : "Security & Privacy"),
                     footer: Text(zh
-                        ? "开启后，每次打开应用或从后台切回时都需要输入密码才能解锁，可填写密码提示词帮助记忆。密码仅保存加盐 SHA-256 哈希。"
-                        : "When enabled, a passcode is required to open the app or return from background. Only salted SHA-256 hashes are stored.")
+                        ? "「禁止 WebRTC」默认开启，可防止网页通过 STUN/ICE 绕过代理泄露真实本地与公网 IP；如需网页音视频通话可临时关闭。应用密码仅保存加盐 SHA-256 哈希。"
+                        : "Block WebRTC is ON by default to prevent IP leaks bypassing proxies (disable temporarily if web voice/video calls require it). Passcodes store salted SHA-256 hashes only.")
                 ) {
+                    Toggle(zh ? "禁止 WebRTC（防 IP 泄露）" : "Block WebRTC (Prevent IP Leak)", isOn: Binding(
+                        get: { state.blockWebRTC },
+                        set: { state.setBlockWebRTC($0) }
+                    ))
+
                     HStack {
-                        Text(zh ? "当前状态" : "Status")
+                        Text(zh ? "应用密码锁" : "App Passcode")
                         Spacer()
                         Text(state.appLockEnabled ? (zh ? "已开启" : "Enabled") : (zh ? "未开启" : "Off"))
                             .font(.subheadline.weight(.medium))
@@ -212,7 +218,7 @@ public struct GlobalSettingsView: View {
                         }
                 }
 
-                Section(header: Text(zh ? "代理订阅" : "Proxy Subscriptions")) {
+                Section(header: Text(zh ? "代理与订阅" : "Proxy & Subscriptions")) {
                     Button {
                         showSubscriptions = true
                     } label: {
@@ -224,6 +230,21 @@ public struct GlobalSettingsView: View {
                                 .foregroundColor(.secondary)
                         }
                     }
+
+                    Button {
+                        Task {
+                            reconnectingProxy = true
+                            await state.reactivateProxyIfNeeded(force: true, reason: "manual")
+                            reconnectingProxy = false
+                        }
+                    } label: {
+                        HStack {
+                            Label(zh ? "重新激活内置代理" : "Reconnect Embedded Proxy", systemImage: "arrow.clockwise.circle")
+                            Spacer()
+                            if reconnectingProxy { ProgressView() }
+                        }
+                    }
+                    .disabled(reconnectingProxy)
                 }
 
                 Section(header: Text(zh ? "下载目录" : "Download Folder")) {

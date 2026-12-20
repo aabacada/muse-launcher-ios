@@ -28,6 +28,7 @@ struct MuseLauncherApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
+                appState.noteDidEnterBackground()
                 appState.lockAppIfEnabled()
                 if appState.downloadManager.bannerDownload != nil {
                     BackgroundKeepAliveManager.shared.beginShortBackgroundTask(name: "MuseDownload")
@@ -37,6 +38,7 @@ struct MuseLauncherApp: App {
             case .active:
                 BackgroundKeepAliveManager.shared.endShortBackgroundTask()
                 appState.webViewPool.cancelBackgroundEviction()
+                appState.handleReturnToForeground()
                 if !appState.isBlankStartScreen && !appState.isAppLocked {
                     appState.webViewPool.checkLoginStatus(accountId: appState.currentAccountId)
                 }
