@@ -19,7 +19,8 @@ public enum AccountBackup {
                 hasImage: false,
                 shortcutToken: nil,
                 proxy: includeCredentials ? src.proxy : stripProxyCredentials(src.proxy),
-                tags: src.tags
+                tags: src.tags,
+                homeURL: src.homeURL
             )
         }
         return AccountJsonCodec.toJson(copies)

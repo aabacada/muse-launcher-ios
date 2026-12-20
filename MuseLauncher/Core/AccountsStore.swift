@@ -63,6 +63,10 @@ public final class AccountsStore {
         case resetAfterCorruption
     }
 
+    public static let startupModeLastUsed = "last_used"
+    public static let startupModeFixedAccount = "fixed_account"
+    public static let startupModeBlank = "blank"
+
     private static let keyList = "accounts.list"
     private static let keyListPrev = "accounts.list_prev"
     private static let keyListCorrupt = "accounts.list_corrupt"
@@ -78,6 +82,10 @@ public final class AccountsStore {
     private static let keyDownloadFolderName = "settings.download_folder_name"
     private static let keyLastUpdateCheck = "settings.last_update_check"
     private static let keyIgnoredUpdateTag = "settings.ignored_update_tag"
+    private static let keyStartupMode = "settings.startup_mode"
+    private static let keyStartupAccountId = "settings.startup_account_id"
+    private static let keyAntigravityHansEnabled = "settings.antigravity_hans_enabled"
+    private static let keyAntigravityKeepEnglishLabels = "settings.antigravity_keep_english_labels"
 
     private let kv: KeyValueStore
     private let useKeychain: Bool
@@ -183,19 +191,32 @@ public final class AccountsStore {
     }
 
     @discardableResult
-    public func addAccount(name: String? = nil, avatar: String = "m", proxy: String = "", tags: [String] = []) -> Account {
+    public func addAccount(
+        name: String? = nil,
+        avatar: String = "m",
+        proxy: String = "",
+        tags: [String] = [],
+        homeURL: String = MuseUrlHelper.startURL
+    ) -> Account {
         let id = nextId()
-        let finalName = (name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? name!.trimmingCharacters(in: .whitespacesAndNewlines)
-            : "Muse \(id)"
+        let normalizedURL = MuseUrlHelper.normalizeAccountHomeURL(homeURL)
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let finalName = trimmedName.isEmpty
+            ? "\(MuseUrlHelper.defaultNamePrefix(for: normalizedURL)) \(id)"
+            : trimmedName
+        let trimmedAvatar = avatar.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalAvatar = trimmedAvatar.isEmpty
+            ? MuseUrlHelper.defaultAvatar(for: normalizedURL)
+            : trimmedAvatar
         let acct = Account(
             id: id,
             name: finalName,
-            avatar: avatar.isEmpty ? "m" : avatar,
+            avatar: finalAvatar,
             hasImage: false,
             shortcutToken: nil,
             proxy: proxy.trimmingCharacters(in: .whitespacesAndNewlines),
-            tags: tags.filter { !$0.isEmpty }
+            tags: tags.filter { !$0.isEmpty },
+            homeURL: normalizedURL
         )
         accounts.append(acct)
         saveList()
@@ -234,6 +255,12 @@ public final class AccountsStore {
         if currentId == id {
             currentId = accounts.first?.id ?? 0
             saveCurrentId()
+        }
+        if startupAccountId == id {
+            startupAccountId = 0
+            if startupMode == Self.startupModeFixedAccount {
+                startupMode = Self.startupModeLastUsed
+            }
         }
         saveList()
         return true
@@ -284,21 +311,23 @@ public final class AccountsStore {
                     existing.avatar = src.avatar.isEmpty ? existing.avatar : src.avatar
                     existing.proxy = src.proxy
                     existing.tags = src.tags
+                    existing.homeURL = src.homeURL
                     accounts[idx] = existing
                 } else {
                     let created = Account(
                         id: src.id,
                         name: src.name,
-                        avatar: src.avatar.isEmpty ? "m" : src.avatar,
+                        avatar: src.avatar.isEmpty ? MuseUrlHelper.defaultAvatar(for: src.homeURL) : src.avatar,
                         hasImage: false,
                         shortcutToken: nil,
                         proxy: src.proxy,
-                        tags: src.tags
+                        tags: src.tags,
+                        homeURL: src.homeURL
                     )
                     accounts.append(created)
                 }
             } else {
-                _ = addAccount(name: src.name, avatar: src.avatar, proxy: src.proxy, tags: src.tags)
+                _ = addAccount(name: src.name, avatar: src.avatar, proxy: src.proxy, tags: src.tags, homeURL: src.homeURL)
             }
         }
         let maxId = accounts.map(\.id).max() ?? 0
@@ -318,6 +347,7 @@ public final class AccountsStore {
         guard !q.isEmpty else { return accounts }
         return accounts.filter { a in
             a.name.lowercased().contains(q)
+                || a.homeURL.lowercased().contains(q)
                 || a.tags.contains(where: { $0.lowercased().contains(q) })
         }
     }
@@ -372,6 +402,41 @@ public final class AccountsStore {
     public var ignoredUpdateTag: String? {
         get { kv.string(forKey: Self.keyIgnoredUpdateTag) }
         set { kv.set(newValue, forKey: Self.keyIgnoredUpdateTag) }
+    }
+
+    public var startupMode: String {
+        get {
+            let raw = kv.string(forKey: Self.keyStartupMode) ?? Self.startupModeLastUsed
+            switch raw {
+            case Self.startupModeFixedAccount, Self.startupModeBlank, Self.startupModeLastUsed:
+                return raw
+            default:
+                return Self.startupModeLastUsed
+            }
+        }
+        set {
+            switch newValue {
+            case Self.startupModeFixedAccount, Self.startupModeBlank, Self.startupModeLastUsed:
+                kv.set(newValue, forKey: Self.keyStartupMode)
+            default:
+                kv.set(Self.startupModeLastUsed, forKey: Self.keyStartupMode)
+            }
+        }
+    }
+
+    public var startupAccountId: Int64 {
+        get { kv.int64(forKey: Self.keyStartupAccountId) ?? 0 }
+        set { kv.set(newValue, forKey: Self.keyStartupAccountId) }
+    }
+
+    public var antigravityHansEnabled: Bool {
+        get { kv.bool(forKey: Self.keyAntigravityHansEnabled) ?? true }
+        set { kv.set(newValue, forKey: Self.keyAntigravityHansEnabled) }
+    }
+
+    public var antigravityKeepEnglishLabels: Bool {
+        get { kv.bool(forKey: Self.keyAntigravityKeepEnglishLabels) ?? false }
+        set { kv.set(newValue, forKey: Self.keyAntigravityKeepEnglishLabels) }
     }
 
     public static func appSupportDirectory() -> URL {

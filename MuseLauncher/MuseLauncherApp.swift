@@ -36,7 +36,9 @@ struct MuseLauncherApp: App {
             case .active:
                 BackgroundKeepAliveManager.shared.endShortBackgroundTask()
                 appState.webViewPool.cancelBackgroundEviction()
-                appState.webViewPool.checkLoginStatus(accountId: appState.currentAccountId)
+                if !appState.isBlankStartScreen {
+                    appState.webViewPool.checkLoginStatus(accountId: appState.currentAccountId)
+                }
             default:
                 break
             }

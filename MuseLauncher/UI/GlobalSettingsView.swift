@@ -19,6 +19,9 @@ public struct GlobalSettingsView: View {
     @State private var showImportConfirm = false
     @State private var showSubscriptions = false
     @State private var checkingUpdate = false
+    @State private var updatingHansDict = false
+    @State private var hansVersionLabel = AntigravityHansHelper.currentVersionLabel()
+    @State private var hansHasCache = AntigravityHansHelper.hasCachedUpdate()
 
     public init() {}
 
@@ -26,6 +29,89 @@ public struct GlobalSettingsView: View {
         let zh = Strings.isZh(state.languagePref)
         NavigationStack {
             Form {
+                Section(
+                    header: Text(zh ? "启动行为" : "Startup"),
+                    footer: Text(zh
+                        ? "设为「启动空白界面」后，冷启动不会自动加载任何网页，手动点选账号后再加载。通过快捷指令或 URL Scheme 仍可直接进入目标账号。"
+                        : "Blank screen mode skips loading any WebView on launch until you manually pick an account. Shortcuts and URL Schemes still open the targeted account directly.")
+                ) {
+                    Picker(zh ? "打开应用时" : "On Launch", selection: Binding(
+                        get: { state.startupMode },
+                        set: { state.setStartupMode($0) }
+                    )) {
+                        Text(zh ? "记住上次打开的账号" : "Last Used Account").tag(AccountsStore.startupModeLastUsed)
+                        Text(zh ? "指定默认账号" : "Specific Account").tag(AccountsStore.startupModeFixedAccount)
+                        Text(zh ? "启动空白界面（不自动加载）" : "Blank Screen (Manual)").tag(AccountsStore.startupModeBlank)
+                    }
+
+                    if state.startupMode == AccountsStore.startupModeFixedAccount {
+                        Picker(zh ? "默认进入账号" : "Default Account", selection: Binding(
+                            get: {
+                                if state.accounts.contains(where: { $0.id == state.startupAccountId }) {
+                                    return state.startupAccountId
+                                }
+                                return state.accounts.first?.id ?? 0
+                            },
+                            set: { state.setStartupAccount($0, switchModeToFixed: true) }
+                        )) {
+                            ForEach(state.accounts) { acct in
+                                Text("\(acct.name) (\(acct.siteHost))").tag(acct.id)
+                            }
+                        }
+                    }
+                }
+
+                Section(
+                    header: Text(zh ? "Antigravity 网页汉化" : "Antigravity Web Translation"),
+                    footer: Text(zh
+                        ? "基于开源项目 yuexps/Antigravity-Hans，访问 antigravity.google.com（排除登录页）时自动汉化界面，并严格避开代码区与 AI 回复正文。"
+                        : "Powered by yuexps/Antigravity-Hans. Automatically localizes antigravity.google.com UI while isolating code editors and chat messages.")
+                ) {
+                    Toggle(zh ? "自动汉化 antigravity.google.com" : "Translate antigravity.google.com", isOn: Binding(
+                        get: { state.antigravityHansEnabled },
+                        set: { state.setAntigravityHansEnabled($0) }
+                    ))
+
+                    Toggle(zh ? "选项名保留英文" : "Keep Option Labels in English", isOn: Binding(
+                        get: { state.antigravityKeepEnglishLabels },
+                        set: { state.setAntigravityKeepEnglishLabels($0) }
+                    ))
+                    .disabled(!state.antigravityHansEnabled)
+
+                    HStack {
+                        Text(zh ? "当前词库版本" : "Dictionary Version")
+                        Spacer()
+                        Text("\(hansVersionLabel)\(hansHasCache ? (zh ? " · 在线缓存" : " · cached") : (zh ? " · 内置" : " · bundled"))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+
+                    Button {
+                        Task {
+                            updatingHansDict = true
+                            _ = await state.updateAntigravityHansDictionary()
+                            hansVersionLabel = AntigravityHansHelper.currentVersionLabel()
+                            hansHasCache = AntigravityHansHelper.hasCachedUpdate()
+                            updatingHansDict = false
+                        }
+                    } label: {
+                        HStack {
+                            Label(zh ? "在线更新汉化词库 (GitHub)" : "Update Dictionary from GitHub", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            if updatingHansDict { ProgressView() }
+                        }
+                    }
+                    .disabled(updatingHansDict)
+
+                    if hansHasCache {
+                        Button(zh ? "恢复内置汉化词库" : "Reset to Bundled Dictionary", role: .destructive) {
+                            state.resetAntigravityHansDictionary()
+                            hansVersionLabel = AntigravityHansHelper.currentVersionLabel()
+                            hansHasCache = AntigravityHansHelper.hasCachedUpdate()
+                        }
+                    }
+                }
+
                 Section(header: Text(zh ? "外观与语言" : "Appearance & Language")) {
                     Picker(zh ? "外观主题" : "Theme", selection: Binding(
                         get: { state.themeMode },
@@ -158,6 +244,8 @@ public struct GlobalSettingsView: View {
                 autoApprove = state.store.autoApproveLevel
                 taskBoardEnabled = state.store.taskBoardEnabled
                 bgKeepAlive = state.store.backgroundKeepAliveEnabled
+                hansVersionLabel = AntigravityHansHelper.currentVersionLabel()
+                hansHasCache = AntigravityHansHelper.hasCachedUpdate()
             }
             .sheet(isPresented: $showSubscriptions) {
                 SubscriptionPickerView().environmentObject(state)

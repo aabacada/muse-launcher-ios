@@ -15,8 +15,18 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
     public var proxy: String
     /// Searchable tags for sidebar/drawer filtering.
     public var tags: [String]
-    /// Runtime login state probed from `hatch_sess` cookie (not persisted).
+    /// Bound homepage URL for this isolated account (defaults to Muse).
+    public var homeURL: String
+    /// Runtime login state probed from site session cookies (not persisted).
     public var logged: Bool = false
+
+    public var isMuseAccount: Bool {
+        MuseUrlHelper.isMusePage(homeURL)
+    }
+
+    public var siteHost: String {
+        MuseUrlHelper.shortSiteLabel(for: homeURL)
+    }
 
     public init(
         id: Int64,
@@ -26,6 +36,7 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
         shortcutToken: String? = nil,
         proxy: String = "",
         tags: [String] = [],
+        homeURL: String = MuseUrlHelper.startURL,
         logged: Bool = false
     ) {
         self.id = id
@@ -35,11 +46,12 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
         self.shortcutToken = shortcutToken
         self.proxy = proxy
         self.tags = tags
+        self.homeURL = MuseUrlHelper.normalizeAccountHomeURL(homeURL)
         self.logged = logged
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, avatar, hasImage, shortcutToken = "shortcut_token", proxy, tags
+        case id, name, avatar, hasImage, shortcutToken = "shortcut_token", proxy, tags, homeURL = "home_url"
     }
 
     public init(from decoder: Decoder) throws {
@@ -55,6 +67,7 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
         }
         proxy = (try? c.decode(String.self, forKey: .proxy)) ?? ""
         tags = ((try? c.decode([String].self, forKey: .tags)) ?? []).filter { !$0.isEmpty }
+        homeURL = MuseUrlHelper.normalizeAccountHomeURL(try? c.decodeIfPresent(String.self, forKey: .homeURL))
         logged = false
     }
 

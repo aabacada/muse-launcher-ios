@@ -194,7 +194,7 @@ public final class LocalLoopbackServer {
             </head><body><div class="card">
             <h2>\(escapeHTML(info.name))</h2>
             <p>Tap Safari Share → Add to Home Screen to pin this account shortcut.</p>
-            <a class="btn" href="\(escapeHTML(info.url))">Open in Muse Launcher</a>
+            <a class="btn" href="\(escapeHTML(info.url))">在网页多开中打开</a>
             </div></body></html>
             """
             sendResponse(conn, status: "200 OK", contentType: "text/html; charset=utf-8", body: Data(html.utf8))

@@ -15,10 +15,19 @@ public struct AccountDrawerView: View {
         VStack(spacing: 0) {
             // Header
             HStack {
-                Text("Muse Launcher")
+                Text("网页多开")
                     .font(.system(size: 17, weight: .bold))
                     .foregroundColor(p.textPrimary)
                 Spacer()
+                Button {
+                    state.enterBlankStartScreen()
+                } label: {
+                    Image(systemName: "rectangle.grid.2x2")
+                        .font(.system(size: 14))
+                        .foregroundColor(p.iconGray)
+                        .padding(6)
+                }
+                .accessibilityLabel(zh ? "空白待选页" : "Idle Launcher")
                 Button {
                     withAnimation { state.isDrawerOpen = false }
                 } label: {
@@ -58,7 +67,8 @@ public struct AccountDrawerView: View {
             List {
                 Section(header: Text(zh ? "账号环境" : "Accounts").font(.caption)) {
                     ForEach(state.filteredAccounts) { acct in
-                        let isActive = acct.id == state.currentAccountId && state.activeMergedPoolId == nil
+                        let isActive = !state.isBlankStartScreen && acct.id == state.currentAccountId && state.activeMergedPoolId == nil
+                        let isStartupDefault = state.startupMode == AccountsStore.startupModeFixedAccount && state.startupAccountId == acct.id
                         HStack(spacing: 10) {
                             AvatarBadgeView(account: acct, size: 36, palette: p)
                             VStack(alignment: .leading, spacing: 2) {
@@ -67,6 +77,11 @@ public struct AccountDrawerView: View {
                                         .font(.system(size: 14, weight: isActive ? .semibold : .regular))
                                         .foregroundColor(p.textPrimary)
                                         .lineLimit(1)
+                                    if isStartupDefault {
+                                        Image(systemName: "star.fill")
+                                            .font(.system(size: 10))
+                                            .foregroundColor(.orange)
+                                    }
                                     if !acct.proxy.isEmpty {
                                         Image(systemName: "network")
                                             .font(.system(size: 10))
@@ -74,16 +89,23 @@ public struct AccountDrawerView: View {
                                     }
                                 }
                                 if !acct.tags.isEmpty {
-                                    Text(acct.tags.joined(separator: " · "))
+                                    Text("\(acct.siteHost) · \(acct.tags.joined(separator: " · "))")
                                         .font(.system(size: 11))
                                         .foregroundColor(p.textMuted)
                                         .lineLimit(1)
                                 } else {
-                                    Text(acct.logged
-                                         ? (zh ? "已登录" : "Signed in")
-                                         : (zh ? "未登录" : "Signed out"))
-                                        .font(.system(size: 11))
-                                        .foregroundColor(acct.logged ? p.green : p.textDim)
+                                    HStack(spacing: 4) {
+                                        Text(acct.siteHost)
+                                            .foregroundColor(p.textMuted)
+                                        Text("·")
+                                            .foregroundColor(p.textDim)
+                                        Text(acct.logged
+                                             ? (zh ? "已登录" : "Signed in")
+                                             : (zh ? "未登录" : "Signed out"))
+                                            .foregroundColor(acct.logged ? p.green : p.textDim)
+                                    }
+                                    .font(.system(size: 11))
+                                    .lineLimit(1)
                                 }
                             }
                             Spacer()
@@ -98,6 +120,13 @@ public struct AccountDrawerView: View {
                             .buttonStyle(.borderless)
 
                             Menu {
+                                Button {
+                                    state.setStartupAccount(acct.id, switchModeToFixed: true)
+                                    state.showToast(zh ? "已将「\(acct.name)」设为启动默认" : "Set \"\(acct.name)\" as default")
+                                } label: {
+                                    Label(zh ? "设为启动默认账号" : "Set as Startup Default", systemImage: isStartupDefault ? "star.fill" : "star")
+                                }
+                                Divider()
                                 Button(zh ? "上移" : "Move Up") { state.reorderAccount(id: acct.id, action: .up) }
                                 Button(zh ? "下移" : "Move Down") { state.reorderAccount(id: acct.id, action: .down) }
                                 Button(zh ? "置顶" : "Move to Top") { state.reorderAccount(id: acct.id, action: .top) }
@@ -130,7 +159,8 @@ public struct AccountDrawerView: View {
                     }
 
                     Button {
-                        _ = state.addAccount()
+                        state.isDrawerOpen = false
+                        state.showAddAccountSheet = true
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "plus.circle.fill")

@@ -65,6 +65,59 @@ public struct AccountConfigView: View {
                 }
 
                 Section(
+                    header: Text(zh ? "目标网址 / 站点" : "Target URL / Site"),
+                    footer: Text(zh
+                        ? "修改后保存将跳转到新网址，并保留该账号独立的 Cookie 与代理环境。"
+                        : "Saving a new URL navigates this account to it while preserving isolated cookies and proxy.")
+                ) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(MuseUrlHelper.SitePreset.presets) { preset in
+                                let active = MuseUrlHelper.isSameSite(draft.homeURL, as: preset.url)
+                                Button {
+                                    draft.homeURL = preset.url
+                                } label: {
+                                    Text(preset.name)
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .foregroundColor(active ? .white : .primary)
+                                        .background(Capsule().fill(active ? state.palette.blue : Color.secondary.opacity(0.14)))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
+
+                    TextField("https://muse.ai/", text: $draft.homeURL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(.footnote, design: .monospaced))
+
+                    let isDefaultStartup = state.startupMode == AccountsStore.startupModeFixedAccount && state.startupAccountId == draft.id
+                    Button {
+                        if isDefaultStartup {
+                            state.setStartupMode(AccountsStore.startupModeLastUsed)
+                            state.showToast(zh ? "已取消固定启动默认" : "Cleared fixed startup default")
+                        } else {
+                            state.setStartupAccount(draft.id, switchModeToFixed: true)
+                            state.showToast(zh ? "已设为启动默认账号" : "Set as startup default")
+                        }
+                    } label: {
+                        Label(
+                            isDefaultStartup
+                                ? (zh ? "当前为启动默认账号（点击取消）" : "Startup default (tap to clear)")
+                                : (zh ? "设为启动默认账号" : "Set as Startup Default"),
+                            systemImage: isDefaultStartup ? "star.fill" : "star"
+                        )
+                        .font(.subheadline)
+                    }
+                }
+
+                Section(
                     header: Text(zh ? "独立代理" : "Per-Account Proxy"),
                     footer: Text(zh
                         ? "留空跟随系统网络 / VPN。支持 http://、https://、socks5://，以及直贴 vless://、anytls://、trojan://、ss://、vmess://、hysteria2://、tuic:// 或 sing-box outbound JSON（{...}）。内置 sing-box 内核无需 VPN 权限，配置加密存于 Keychain，断线严格阻断防 IP 泄漏。修改后需测活通过才允许保存。"
@@ -284,6 +337,10 @@ public struct AccountConfigView: View {
 
     private func saveChanges() async {
         saveError = nil
+        guard let normalizedHomeURL = MuseUrlHelper.normalizeUserInputURL(draft.homeURL) else {
+            saveError = Strings.t("目标网址无效，请输入有效网址（如 x.com 或 https://...）", "Invalid target URL", langPref: state.languagePref)
+            return
+        }
         let trimmedProxy = draft.proxy.trimmingCharacters(in: .whitespacesAndNewlines)
         // Enforce mandatory health check before saving any changed non-empty proxy.
         let originalProxy = state.store.findById(draft.id)?.proxy.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -295,6 +352,7 @@ public struct AccountConfigView: View {
             }
         }
 
+        draft.homeURL = normalizedHomeURL
         draft.proxy = trimmedProxy.isEmpty ? "" : ProxyHelper.normalize(trimmedProxy)
         draft.tags = tagsText
             .split(separator: ",")

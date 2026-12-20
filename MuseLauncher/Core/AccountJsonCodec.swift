@@ -13,7 +13,8 @@ public enum AccountJsonCodec {
                 "avatar": a.avatar,
                 "hasImage": a.hasImage,
                 "proxy": a.proxy,
-                "tags": a.tags
+                "tags": a.tags,
+                "home_url": MuseUrlHelper.normalizeAccountHomeURL(a.homeURL)
             ]
             if let tok = a.shortcutToken, !tok.isEmpty {
                 o["shortcut_token"] = tok
@@ -53,6 +54,7 @@ public enum AccountJsonCodec {
                     }
                 }
             }
+            let homeURL = MuseUrlHelper.normalizeAccountHomeURL(o["home_url"] as? String)
             out.append(Account(
                 id: idNum,
                 name: name,
@@ -60,7 +62,8 @@ public enum AccountJsonCodec {
                 hasImage: hasImage,
                 shortcutToken: tok,
                 proxy: proxy,
-                tags: tags
+                tags: tags,
+                homeURL: homeURL
             ))
         }
         return out

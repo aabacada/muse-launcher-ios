@@ -1,18 +1,171 @@
 import Foundation
 
-/// URL classification and history navigation helper matching upstream `MuseUrlHelper.java`.
+/// URL classification, site preset, and history navigation helper.
 public enum MuseUrlHelper {
+    public struct SitePreset: Identifiable, Equatable {
+        public let id: String
+        public let name: String
+        public let url: String
+        public let defaultAvatar: String
+        public let defaultNamePrefix: String
+
+        public init(id: String, name: String, url: String, defaultAvatar: String, defaultNamePrefix: String) {
+            self.id = id
+            self.name = name
+            self.url = url
+            self.defaultAvatar = defaultAvatar
+            self.defaultNamePrefix = defaultNamePrefix
+        }
+
+        public static let muse = SitePreset(
+            id: "muse",
+            name: "Muse",
+            url: MuseUrlHelper.startURL,
+            defaultAvatar: "m",
+            defaultNamePrefix: "Muse"
+        )
+        public static let x = SitePreset(
+            id: "x",
+            name: "X (x.com)",
+            url: MuseUrlHelper.xURL,
+            defaultAvatar: "X",
+            defaultNamePrefix: "X"
+        )
+        public static let antigravity = SitePreset(
+            id: "antigravity",
+            name: "Antigravity",
+            url: MuseUrlHelper.antigravityURL,
+            defaultAvatar: "AG",
+            defaultNamePrefix: "Antigravity"
+        )
+
+        public static let presets: [SitePreset] = [.muse, .x, .antigravity]
+    }
+
     public static let startURL = "https://muse.ai/"
+    public static let xURL = "https://x.com/"
+    public static let antigravityURL = "https://antigravity.google.com/"
     public static let loginCookieName = "hatch_sess"
+
+    public static func normalizeUserInputURL(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if !trimmed.contains("://") {
+            trimmed = "https://" + trimmed
+        }
+        guard var components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              var host = components.host?.lowercased(),
+              !host.isEmpty else {
+            return nil
+        }
+        while host.hasSuffix(".") {
+            host.removeLast()
+        }
+        guard !host.isEmpty else { return nil }
+        let isLocal = host == "localhost"
+        let hasDot = host.contains(".")
+        let isIPv6 = host.contains(":")
+        guard isLocal || hasDot || isIPv6 else { return nil }
+        if host.hasPrefix(".") || host.contains("..") || host.contains(" ") { return nil }
+        components.scheme = scheme
+        components.host = host
+        if components.path.isEmpty {
+            components.path = "/"
+        }
+        return components.string
+    }
+
+    public static func normalizeAccountHomeURL(_ raw: String?) -> String {
+        normalizeUserInputURL(raw) ?? startURL
+    }
 
     public static func isMusePage(_ url: String?) -> Bool {
         guard let host = extractHttpHost(url) else { return false }
         return isHostOrSubdomain(host, domain: "muse.ai")
     }
 
+    public static func isXPage(_ url: String?) -> Bool {
+        guard let host = extractHttpHost(url) else { return false }
+        return isHostOrSubdomain(host, domain: "x.com")
+            || isHostOrSubdomain(host, domain: "twitter.com")
+    }
+
+    public static func isAntigravityPage(_ url: String?) -> Bool {
+        guard let host = extractHttpHost(url) else { return false }
+        return isHostOrSubdomain(host, domain: "antigravity.google.com")
+    }
+
+    public static func canonicalSiteDomain(for url: String?) -> String? {
+        guard var host = extractHttpHost(url) else { return nil }
+        for prefix in ["www.", "m.", "mobile."] {
+            if host.hasPrefix(prefix), host.count > prefix.count {
+                host = String(host.dropFirst(prefix.count))
+            }
+        }
+        if host == "twitter.com" || host.hasSuffix(".twitter.com") {
+            return "x.com"
+        }
+        return host.isEmpty ? nil : host
+    }
+
+    public static func isSameSite(_ url: String?, as homeURL: String) -> Bool {
+        if isMusePage(homeURL) { return isMusePage(url) }
+        if isXPage(homeURL) { return isXPage(url) }
+        if isAntigravityPage(homeURL) { return isAntigravityPage(url) }
+        guard let targetHost = extractHttpHost(url),
+              let homeHost = extractHttpHost(homeURL) else {
+            return false
+        }
+        if isHostOrSubdomain(targetHost, domain: homeHost)
+            || isHostOrSubdomain(homeHost, domain: targetHost) {
+            return true
+        }
+        if let tCanon = canonicalSiteDomain(for: url),
+           let hCanon = canonicalSiteDomain(for: homeURL) {
+            return tCanon == hCanon
+                || isHostOrSubdomain(tCanon, domain: hCanon)
+                || isHostOrSubdomain(hCanon, domain: tCanon)
+        }
+        return false
+    }
+
     public static func isExternalPage(_ url: String?) -> Bool {
         guard let host = extractHttpHost(url) else { return false }
         return !isHostOrSubdomain(host, domain: "muse.ai")
+    }
+
+    public static func isExternalPage(_ url: String?, homeURL: String) -> Bool {
+        guard extractHttpHost(url) != nil else { return false }
+        return !isSameSite(url, as: homeURL)
+    }
+
+    public static func shortSiteLabel(for url: String?) -> String {
+        if isMusePage(url) { return "muse.ai" }
+        if isXPage(url) { return "x.com" }
+        if isAntigravityPage(url) { return "antigravity.google.com" }
+        return canonicalSiteDomain(for: url) ?? displayHost(url)
+    }
+
+    public static func defaultNamePrefix(for homeURL: String) -> String {
+        if isMusePage(homeURL) { return "Muse" }
+        if isXPage(homeURL) { return "X" }
+        if isAntigravityPage(homeURL) { return "Antigravity" }
+        let label = shortSiteLabel(for: homeURL)
+        return label.isEmpty ? "网页" : label
+    }
+
+    public static func defaultAvatar(for homeURL: String) -> String {
+        if isMusePage(homeURL) { return "m" }
+        if isXPage(homeURL) { return "X" }
+        if isAntigravityPage(homeURL) { return "AG" }
+        let label = shortSiteLabel(for: homeURL)
+        if let first = label.first {
+            return String(first).uppercased()
+        }
+        return "W"
     }
 
     public static func isTrustedWebPermissionOrigin(_ origin: String?) -> Bool {
@@ -21,6 +174,7 @@ public enum MuseUrlHelper {
             || isHostOrSubdomain(host, domain: "meta.ai")
             || isHostOrSubdomain(host, domain: "metaaiusercontent.com")
             || isHostOrSubdomain(host, domain: "ecto1usercontent.com")
+            || isHostOrSubdomain(host, domain: "antigravity.google.com")
     }
 
     public static func isWebViewInternalScheme(_ scheme: String?) -> Bool {
@@ -34,11 +188,15 @@ public enum MuseUrlHelper {
     }
 
     public static func findLastMuseHistoryStep(_ historyUrls: [String], currentIndex: Int) -> Int {
+        findLastHomeHistoryStep(historyUrls, currentIndex: currentIndex, homeURL: startURL)
+    }
+
+    public static func findLastHomeHistoryStep(_ historyUrls: [String], currentIndex: Int, homeURL: String) -> Int {
         guard !historyUrls.isEmpty else { return 0 }
         let start = min(currentIndex - 1, historyUrls.count - 1)
         guard start >= 0 else { return 0 }
         for i in stride(from: start, through: 0, by: -1) {
-            if isMusePage(historyUrls[i]) {
+            if isSameSite(historyUrls[i], as: homeURL) {
                 return i - currentIndex
             }
         }

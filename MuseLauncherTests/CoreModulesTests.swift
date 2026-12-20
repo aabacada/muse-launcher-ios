@@ -266,4 +266,70 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertEqual(sbNodes.count, 1)
         XCTAssertEqual(sbNodes[0].name, "SG")
     }
+
+    func testMultiSiteURLsAndStartupSettingsAndAntigravityHans() {
+        // URL normalization & site classification
+        XCTAssertEqual(MuseUrlHelper.normalizeUserInputURL("x.com"), "https://x.com/")
+        XCTAssertEqual(MuseUrlHelper.normalizeUserInputURL("https://antigravity.google.com"), "https://antigravity.google.com/")
+        XCTAssertNil(MuseUrlHelper.normalizeUserInputURL("   "))
+        XCTAssertNil(MuseUrlHelper.normalizeUserInputURL("not a url"))
+        XCTAssertTrue(MuseUrlHelper.isXPage("https://x.com/home"))
+        XCTAssertTrue(MuseUrlHelper.isXPage("https://twitter.com/i/flow/login"))
+        XCTAssertTrue(MuseUrlHelper.isAntigravityPage("https://antigravity.google.com/"))
+        XCTAssertTrue(MuseUrlHelper.isAntigravityPage("https://sub.antigravity.google.com/app"))
+        XCTAssertFalse(MuseUrlHelper.isAntigravityPage("https://accounts.google.com/signin"))
+        XCTAssertTrue(MuseUrlHelper.isSameSite("https://twitter.com/foo", as: "https://x.com/"))
+        XCTAssertTrue(MuseUrlHelper.isExternalPage("https://example.org", homeURL: "https://x.com/"))
+        XCTAssertFalse(MuseUrlHelper.isExternalPage("https://x.com/explore", homeURL: "https://x.com/"))
+        XCTAssertEqual(
+            MuseUrlHelper.findLastHomeHistoryStep(["https://x.com/home", "https://example.com", "https://example.org"], currentIndex: 2, homeURL: "https://x.com/"),
+            -2
+        )
+
+        // Account homeURL JSON round-trip & legacy compatibility
+        let legacyDecoded = AccountJsonCodec.fromJsonOrNull("[{\"id\":1,\"name\":\"Old\"}]")
+        XCTAssertEqual(legacyDecoded?.first?.homeURL, MuseUrlHelper.startURL)
+
+        let multi = [
+            Account(id: 1, name: "M", homeURL: "https://muse.ai/"),
+            Account(id: 2, name: "X1", avatar: "X", homeURL: "https://x.com/")
+        ]
+        let multiJson = AccountJsonCodec.toJson(multi)
+        let multiDecoded = AccountJsonCodec.fromJsonOrNull(multiJson)
+        XCTAssertEqual(multiDecoded?[1].homeURL, "https://x.com/")
+        let exported = AccountBackup.exportJson(multi, includeCredentials: false)
+        XCTAssertTrue(exported?.contains("https://x.com/") ?? false)
+
+        // Store startup mode cleanup & search by homeURL & Antigravity settings
+        let kv = InMemoryKeyValueStore()
+        let store = AccountsStore(store: kv, useKeychain: false)
+        let xAcct = store.addAccount(name: "My X", avatar: "X", homeURL: "x.com")
+        XCTAssertEqual(xAcct.homeURL, "https://x.com/")
+        XCTAssertEqual(store.filteredAccounts(query: "x.com").count, 1)
+
+        store.startupMode = AccountsStore.startupModeFixedAccount
+        store.startupAccountId = xAcct.id
+        XCTAssertEqual(store.startupMode, AccountsStore.startupModeFixedAccount)
+        XCTAssertEqual(store.startupAccountId, xAcct.id)
+        store.deleteAccount(id: xAcct.id)
+        XCTAssertEqual(store.startupAccountId, 0)
+        XCTAssertEqual(store.startupMode, AccountsStore.startupModeLastUsed)
+
+        XCTAssertTrue(store.antigravityHansEnabled)
+        XCTAssertFalse(store.antigravityKeepEnglishLabels)
+        store.antigravityHansEnabled = false
+        store.antigravityKeepEnglishLabels = true
+        XCTAssertFalse(store.antigravityHansEnabled)
+        XCTAssertTrue(store.antigravityKeepEnglishLabels)
+
+        // Antigravity-Hans helper checks
+        let dummyOverlay = String(repeating: " ", count: 60_000) + "app-2.42.0-20261219-r3 __antigravityZhPatchInstalled __antigravityZhSetLang"
+        XCTAssertTrue(AntigravityHansHelper.isValidOverlayScript(dummyOverlay))
+        XCTAssertFalse(AntigravityHansHelper.isValidOverlayScript("short"))
+        XCTAssertEqual(AntigravityHansHelper.extractFingerprint(from: dummyOverlay), "app-2.42.0-20261219-r3")
+        XCTAssertTrue(AntigravityHansHelper.buildHideDesktopUIScript().contains("data-agy-hans-ui"))
+        let syncJS = AntigravityHansHelper.buildSyncPreferencesScript(enabled: true, keepEnglishLabels: true)
+        XCTAssertTrue(syncJS.contains("antigravityHansLang', 'zh'"))
+        XCTAssertTrue(syncJS.contains("antigravityHansEnglishLabels', '1'"))
+    }
 }

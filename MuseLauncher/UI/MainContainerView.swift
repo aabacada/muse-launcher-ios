@@ -8,6 +8,8 @@ public struct MainContainerView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var fabOffset: CGSize = .zero
     @GestureState private var fabDrag: CGSize = .zero
+    @State private var addressInput: String = ""
+    @FocusState private var addressFieldFocused: Bool
 
     public init() {}
 
@@ -20,19 +22,25 @@ public struct MainContainerView: View {
                 }
 
                 VStack(spacing: 0) {
-                    if state.pageProgress > 0.01 && state.pageProgress < 0.99 {
+                    if state.showAddressBar && !state.isBlankStartScreen {
+                        addressControlBar(palette: p)
+                    }
+
+                    if !state.isBlankStartScreen && state.pageProgress > 0.01 && state.pageProgress < 0.99 {
                         ProgressView(value: state.pageProgress)
                             .progressViewStyle(.linear)
                             .tint(p.blue)
                             .frame(height: 2)
                     }
 
-                    if let pool = state.activeMergedPool {
+                    if let pool = state.activeMergedPool, !state.isBlankStartScreen {
                         mergedPoolTopBar(pool: pool, palette: p)
                     }
 
                     ZStack {
-                        if let acct = state.currentAccount {
+                        if state.isBlankStartScreen {
+                            blankStartView(palette: p)
+                        } else if let acct = state.currentAccount {
                             let wv = state.webViewPool.webView(for: acct)
                             AccountWebViewContainer(webView: wv)
                                 .ignoresSafeArea(edges: .bottom)
@@ -64,13 +72,13 @@ public struct MainContainerView: View {
                             Spacer()
                         }
 
-                        // Floating draggable "Return to Muse" button when on external web page
-                        if state.isExternalPage {
+                        // Floating draggable "Return Home" button when on external web page
+                        if !state.isBlankStartScreen && state.isExternalPage {
                             VStack {
                                 Spacer()
                                 HStack {
                                     Spacer()
-                                    returnToMuseButton(palette: p)
+                                    returnToHomeButton(palette: p)
                                         .offset(x: fabOffset.width + fabDrag.width, y: fabOffset.height + fabDrag.height)
                                         .gesture(
                                             DragGesture()
@@ -134,6 +142,19 @@ public struct MainContainerView: View {
         .preferredColorScheme(state.effectiveIsDark ? .dark : .light)
         .onAppear {
             state.systemColorScheme = colorScheme
+            addressInput = state.currentURL
+        }
+        .onChange(of: state.currentURL) { _, newURL in
+            if !addressFieldFocused {
+                addressInput = newURL
+            }
+        }
+        .onChange(of: state.showAddressBar) { _, shown in
+            if shown {
+                addressInput = state.currentURL
+            } else {
+                addressFieldFocused = false
+            }
         }
         .onChange(of: colorScheme) { _, newValue in
             state.systemColorScheme = newValue
@@ -144,6 +165,9 @@ public struct MainContainerView: View {
         .sheet(item: $state.editingAccount) { acct in
             AccountConfigView(account: acct)
                 .environmentObject(state)
+        }
+        .sheet(isPresented: $state.showAddAccountSheet) {
+            AddAccountSheetView().environmentObject(state)
         }
         .sheet(isPresented: $state.showGlobalSettings) {
             GlobalSettingsView().environmentObject(state)
@@ -232,7 +256,7 @@ public struct MainContainerView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 10) {
                     ForEach(state.accounts) { acct in
-                        let active = acct.id == state.currentAccountId && state.activeMergedPoolId == nil
+                        let active = !state.isBlankStartScreen && acct.id == state.currentAccountId && state.activeMergedPoolId == nil
                         Button {
                             state.exitMergedPool()
                             state.switchAccount(id: acct.id)
@@ -271,7 +295,7 @@ public struct MainContainerView: View {
 
                     // Add account button
                     Button {
-                        _ = state.addAccount()
+                        state.showAddAccountSheet = true
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 16, weight: .semibold))
@@ -308,6 +332,21 @@ public struct MainContainerView: View {
                             }
                         }
                     }
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        state.showAddressBar.toggle()
+                    }
+                } label: {
+                    Image(systemName: "globe")
+                        .font(.system(size: 15))
+                        .foregroundColor(state.showAddressBar && !state.isBlankStartScreen ? p.blue : p.iconPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(state.showAddressBar && !state.isBlankStartScreen ? p.rowActive : .clear)
+                        )
                 }
 
                 Button { state.toggleTheme() } label: {
@@ -402,14 +441,232 @@ public struct MainContainerView: View {
         }
     }
 
-    private func returnToMuseButton(palette p: ThemePalette) -> some View {
-        Button {
-            state.webViewPool.navigateToMuse(accountId: state.currentAccountId)
+    private func addressControlBar(palette p: ThemePalette) -> some View {
+        let zh = Strings.isZh(state.languagePref)
+        let isAntigravity = MuseUrlHelper.isAntigravityPage(state.currentURL)
+
+        return HStack(spacing: 6) {
+            Button {
+                state.webViewPool.goBack(accountId: state.currentAccountId)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(state.canGoBack ? p.iconPrimary : p.textDim.opacity(0.5))
+                    .frame(width: 26, height: 30)
+            }
+            .disabled(!state.canGoBack)
+
+            Button {
+                state.webViewPool.goForward(accountId: state.currentAccountId)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(state.canGoForward ? p.iconPrimary : p.textDim.opacity(0.5))
+                    .frame(width: 26, height: 30)
+            }
+            .disabled(!state.canGoForward)
+
+            Button {
+                state.webViewPool.reloadAccount(id: state.currentAccountId)
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(p.iconPrimary)
+                    .frame(width: 26, height: 30)
+            }
+
+            Button {
+                state.webViewPool.navigateToHome(accountId: state.currentAccountId)
+            } label: {
+                Image(systemName: "house")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(p.iconPrimary)
+                    .frame(width: 26, height: 30)
+            }
+
+            HStack(spacing: 4) {
+                TextField(zh ? "输入网址…" : "Enter URL…", text: $addressInput)
+                    .font(.system(size: 12))
+                    .foregroundColor(p.textPrimary)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .focused($addressFieldFocused)
+                    .onSubmit {
+                        state.navigateCurrentAccount(to: addressInput)
+                        addressFieldFocused = false
+                    }
+                if addressFieldFocused && !addressInput.isEmpty {
+                    Button {
+                        addressInput = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(p.iconSearch)
+                    }
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 8).fill(p.inputBg))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(p.line, lineWidth: 1))
+
+            if isAntigravity {
+                Button {
+                    state.setAntigravityHansEnabled(!state.antigravityHansEnabled)
+                } label: {
+                    Text(state.antigravityHansEnabled ? "中" : "EN")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(state.antigravityHansEnabled ? .white : p.textPrimary)
+                        .padding(.horizontal, 7)
+                        .frame(height: 26)
+                        .background(
+                            Capsule().fill(state.antigravityHansEnabled ? p.blue : p.btnGray)
+                        )
+                }
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    state.showAddressBar = false
+                    addressFieldFocused = false
+                }
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(p.iconGray)
+                    .frame(width: 24, height: 30)
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 42)
+        .background(p.drawerBg)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(p.line).frame(height: 0.5)
+        }
+    }
+
+    private func blankStartView(palette p: ThemePalette) -> some View {
+        let zh = Strings.isZh(state.languagePref)
+        let columns = [GridItem(.adaptive(minimum: 140), spacing: 12)]
+
+        return ScrollView {
+            VStack(spacing: 20) {
+                VStack(spacing: 6) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.system(size: 36))
+                        .foregroundColor(p.blue)
+                        .padding(.bottom, 2)
+                    Text(zh ? "网页多开" : "网页多开")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundColor(p.textPrimary)
+                    Text(zh ? "选择账号后开始加载网页，未选择前不预加载" : "Pick an account to load its web page. Nothing loads until selected.")
+                        .font(.system(size: 13))
+                        .foregroundColor(p.textMuted)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.top, 36)
+
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(state.accounts) { acct in
+                        let isDefault = state.startupMode == AccountsStore.startupModeFixedAccount && state.startupAccountId == acct.id
+                        Button {
+                            state.exitMergedPool()
+                            state.switchAccount(id: acct.id)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(alignment: .top) {
+                                    AvatarBadgeView(account: acct, size: 40, palette: p, showLoginDot: false)
+                                    Spacer()
+                                    if isDefault {
+                                        Image(systemName: "star.fill")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(.orange)
+                                    }
+                                    if !acct.proxy.isEmpty {
+                                        Image(systemName: "network")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(p.blue)
+                                    }
+                                }
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(acct.name)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(p.textPrimary)
+                                        .lineLimit(1)
+                                    Text(acct.siteHost)
+                                        .font(.system(size: 11))
+                                        .foregroundColor(p.textMuted)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(p.cardBg))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(p.line, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 12) {
+                    Button {
+                        state.showAddAccountSheet = true
+                    } label: {
+                        Label(zh ? "新建多开账号" : "New Account", systemImage: "plus.circle.fill")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(p.blue))
+                    }
+
+                    Button {
+                        state.showGlobalSettings = true
+                    } label: {
+                        Label(zh ? "全局设置" : "Settings", systemImage: "gearshape")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(p.textPrimary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(p.btnGray))
+                    }
+                }
+                .padding(.top, 4)
+
+                if state.isFullscreen {
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            state.toggleFullscreen()
+                        }
+                    } label: {
+                        Text(zh ? "显示左侧账号栏" : "Show Side Rail")
+                            .font(.system(size: 12))
+                            .foregroundColor(p.textMuted)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 32)
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
+        }
+        .background(p.chatBg)
+    }
+
+    private func returnToHomeButton(palette p: ThemePalette) -> some View {
+        let isMuse = state.currentAccount?.isMuseAccount ?? true
+        let label = isMuse
+            ? Strings.t("返回 Muse", "Back to Muse", langPref: state.languagePref)
+            : Strings.t("返回首页", "Back Home", langPref: state.languagePref)
+        return Button {
+            state.webViewPool.navigateToHome(accountId: state.currentAccountId)
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.uturn.backward")
                     .font(.system(size: 13, weight: .semibold))
-                Text(Strings.t("返回 Muse", "Back to Muse", langPref: state.languagePref))
+                Text(label)
                     .font(.system(size: 13, weight: .semibold))
             }
             .foregroundColor(p.fabText)
@@ -435,7 +692,7 @@ public struct MainContainerView: View {
                 } else if dl.isFinished {
                     Text(dl.isSavedToPhotos
                          ? Strings.t("已保存到相册", "Saved to Photos", langPref: state.languagePref)
-                         : Strings.t("已保存到文件 (Muse)", "Saved to Files (Muse)", langPref: state.languagePref))
+                         : Strings.t("已保存到文件 (网页多开)", "Saved to Files", langPref: state.languagePref))
                         .font(.system(size: 11))
                         .foregroundColor(p.textMuted)
                 } else if dl.totalBytes > 0 {

@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Muse Launcher</string>
+	<string>网页多开</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -49,15 +49,15 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Muse Launcher needs camera access to take photos and attach them to muse.ai conversations.</string>
+	<string>网页多开需要相机权限，以便在网页中拍照并上传图片。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Muse Launcher needs microphone access for muse.ai voice calls and plugin voice input.</string>
+	<string>网页多开需要麦克风权限，以便在网页语音通话或插件语音输入时使用。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Muse Launcher needs permission to save downloaded images and videos to your Photos library.</string>
+	<string>网页多开需要相册写入权限，以便将下载的图片和视频保存到相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Muse Launcher needs access to your Photos library to select avatars and upload media attachments.</string>
+	<string>网页多开需要相册权限，以便选择账号头像及在网页中上传媒体文件。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Muse Launcher uses speech recognition when a plugin requests voice input.</string>
+	<string>网页多开在插件请求语音输入时需要使用语音识别权限。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -17,15 +17,20 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         public let proxySignature: String
         public let webView: WKWebView
         public let dataStore: WKWebsiteDataStore
-        public var currentURL: String = MuseUrlHelper.startURL
+        public var homeURL: String
+        public var currentURL: String
         public var estimatedProgress: Double = 0
         public var isExternalPage: Bool = false
+        public var canGoBack: Bool = false
+        public var canGoForward: Bool = false
 
-        init(accountId: Int64, proxySignature: String, webView: WKWebView, dataStore: WKWebsiteDataStore) {
+        init(accountId: Int64, proxySignature: String, webView: WKWebView, dataStore: WKWebsiteDataStore, homeURL: String) {
             self.accountId = accountId
             self.proxySignature = proxySignature
             self.webView = webView
             self.dataStore = dataStore
+            self.homeURL = homeURL
+            self.currentURL = homeURL
         }
     }
 
@@ -48,6 +53,8 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
     private let registry: LruAccountRegistry<Entry>
     private var progressObservations: [Int64: NSKeyValueObservation] = [:]
     private var urlObservations: [Int64: NSKeyValueObservation] = [:]
+    private var canGoBackObservations: [Int64: NSKeyValueObservation] = [:]
+    private var canGoForwardObservations: [Int64: NSKeyValueObservation] = [:]
     private var activeMediaStreams: [String: (token: String, accountId: Int64, tempURL: URL, handle: FileHandle?, kind: String, name: String)] = [:]
     private var collectedHandoffFiles: [String: [URL]] = [:]
     private var pendingRevealCallbacks: [String: () -> Void] = [:]
@@ -70,6 +77,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             proxySig = rawProxy
         }
         if let existing = registry.get(account.id), existing.proxySignature == proxySig {
+            existing.homeURL = account.homeURL
             if let initialURL, let u = URL(string: initialURL), existing.webView.url?.absoluteString != initialURL {
                 existing.webView.load(URLRequest(url: u))
             }
@@ -81,7 +89,8 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             destroyWebView(forAccountId: account.id)
         }
 
-        let entry = buildEntry(for: account, rawProxy: rawProxy, proxySignature: proxySig, initialURL: initialURL ?? MuseUrlHelper.startURL)
+        let targetStart = initialURL ?? account.homeURL
+        let entry = buildEntry(for: account, rawProxy: rawProxy, proxySignature: proxySig, initialURL: targetStart)
         let evicted = registry.touchAndEvict(account.id, entry)
         for id in evicted where !shouldProtectInactive(accountId: id) {
             destroyWebView(forAccountId: id)
@@ -96,6 +105,8 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
     public func destroyWebView(forAccountId id: Int64) {
         progressObservations.removeValue(forKey: id)?.invalidate()
         urlObservations.removeValue(forKey: id)?.invalidate()
+        canGoBackObservations.removeValue(forKey: id)?.invalidate()
+        canGoForwardObservations.removeValue(forKey: id)?.invalidate()
         guard let entry = registry.remove(id) else { return }
         let ucc = entry.webView.configuration.userContentController
         ucc.removeScriptMessageHandler(forName: "MuseDownload")
@@ -118,15 +129,67 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         entry.webView.reload()
     }
 
-    public func navigateToMuse(accountId: Int64) {
+    public func navigate(accountId: Int64, to urlString: String) {
+        guard let account = appState?.store.findById(accountId),
+              let url = URL(string: urlString) else { return }
+        let wv = webView(for: account)
+        var req = URLRequest(url: url)
+        req.setValue(LocaleHelper.acceptLanguageHeader(pref: appState?.store.languagePref), forHTTPHeaderField: "Accept-Language")
+        wv.load(req)
+    }
+
+    public func goBack(accountId: Int64) {
+        guard let entry = registry.peek(accountId), entry.webView.canGoBack else { return }
+        entry.webView.goBack()
+    }
+
+    public func goForward(accountId: Int64) {
+        guard let entry = registry.peek(accountId), entry.webView.canGoForward else { return }
+        entry.webView.goForward()
+    }
+
+    public func navigateToHome(accountId: Int64) {
         guard let entry = registry.peek(accountId) else { return }
+        let homeURL = appState?.store.findById(accountId)?.homeURL ?? entry.homeURL
+        entry.homeURL = homeURL
         let wv = entry.webView
         let list = wv.backForwardList.backList.map { $0.url.absoluteString }
-        let step = MuseUrlHelper.findLastMuseHistoryStep(list + [wv.url?.absoluteString ?? ""], currentIndex: list.count)
+        let step = MuseUrlHelper.findLastHomeHistoryStep(list + [wv.url?.absoluteString ?? ""], currentIndex: list.count, homeURL: homeURL)
         if step < 0, let target = wv.backForwardList.item(at: step) {
             wv.go(to: target)
-        } else if let url = URL(string: MuseUrlHelper.startURL) {
-            wv.load(URLRequest(url: url))
+        } else if let url = URL(string: homeURL) {
+            var req = URLRequest(url: url)
+            req.setValue(LocaleHelper.acceptLanguageHeader(pref: appState?.store.languagePref), forHTTPHeaderField: "Accept-Language")
+            wv.load(req)
+        }
+    }
+
+    public func navigateToMuse(accountId: Int64) {
+        navigateToHome(accountId: accountId)
+    }
+
+    public func syncNavigationStateToAppState(accountId: Int64) {
+        guard let appState, !appState.isBlankStartScreen else { return }
+        let home = appState.store.findById(accountId)?.homeURL ?? MuseUrlHelper.startURL
+        if let entry = registry.peek(accountId) {
+            let liveURL = entry.webView.url?.absoluteString
+            let resolvedURL = (liveURL?.isEmpty == false) ? liveURL! : entry.currentURL
+            let ext = MuseUrlHelper.isExternalPage(resolvedURL, homeURL: home)
+            entry.currentURL = resolvedURL
+            entry.isExternalPage = ext
+            entry.canGoBack = entry.webView.canGoBack
+            entry.canGoForward = entry.webView.canGoForward
+            appState.currentURL = resolvedURL
+            appState.isExternalPage = ext
+            appState.canGoBack = entry.canGoBack
+            appState.canGoForward = entry.canGoForward
+            appState.pageProgress = entry.webView.estimatedProgress
+        } else {
+            appState.currentURL = home
+            appState.isExternalPage = false
+            appState.canGoBack = false
+            appState.canGoForward = false
+            appState.pageProgress = 0
         }
     }
 
@@ -140,7 +203,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
     public func syncThemeToAll(isDark: Bool) {
         let script = ThemeCookieHelper.buildDomThemeSyncScript(dark: isDark)
         let cookieValue = isDark ? "dark" : "light"
-        for entry in registry.snapshot().values {
+        for entry in registry.snapshot().values where MuseUrlHelper.isMusePage(entry.currentURL) {
             entry.dataStore.httpCookieStore.getAllCookies { cookies in
                 let existing = cookies.first(where: { $0.name == "theme" })?.value
                 let raw = ThemeCookieHelper.buildThemeCookieHeader(existingCookies: existing.map { "theme=\($0)" }, dark: isDark)
@@ -155,7 +218,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
 
     public func syncAutoApproveToAll(level: Int) {
         let script = AutoApproveHelper.buildSyncScript(level: level)
-        for (id, entry) in registry.snapshot() {
+        for (id, entry) in registry.snapshot() where MuseUrlHelper.isMusePage(entry.currentURL) {
             if level == AutoApproveHelper.levelForeground && id != appState?.store.currentId {
                 entry.webView.evaluateJavaScript(AutoApproveHelper.buildStopScript(), completionHandler: nil)
             } else {
@@ -166,42 +229,87 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
 
     public func syncTaskProbeToAll(enabled: Bool) {
         let script = TaskProbeHelper.buildSyncScript(enabled: enabled)
-        for entry in registry.snapshot().values {
+        for entry in registry.snapshot().values where MuseUrlHelper.isMusePage(entry.currentURL) {
+            entry.webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+    }
+
+    public func syncAntigravityHansToAll(enabled: Bool, keepEnglishLabels: Bool, forceReinstall: Bool = false) {
+        guard let script = AntigravityHansHelper.buildInjectScript(
+            enabled: enabled,
+            keepEnglishLabels: keepEnglishLabels,
+            forceReinstall: forceReinstall
+        ) else { return }
+        for entry in registry.snapshot().values where MuseUrlHelper.isAntigravityPage(entry.currentURL) {
             entry.webView.evaluateJavaScript(script, completionHandler: nil)
         }
     }
 
     public func injectScripts(into webView: WKWebView, accountId: Int64) {
         guard let appState else { return }
-        webView.evaluateJavaScript(ThemeCookieHelper.buildDomThemeSyncScript(dark: appState.effectiveIsDark), completionHandler: nil)
+        let currentUrl = webView.url?.absoluteString ?? ""
 
-        let level = appState.store.autoApproveLevel
-        if level > 0 {
-            let allowHere = level >= AutoApproveHelper.levelMultiAccount || accountId == appState.store.currentId
-            if allowHere {
-                webView.evaluateJavaScript(AutoApproveHelper.buildSyncScript(level: level), completionHandler: nil)
+        if MuseUrlHelper.isMusePage(currentUrl) {
+            webView.evaluateJavaScript(ThemeCookieHelper.buildDomThemeSyncScript(dark: appState.effectiveIsDark), completionHandler: nil)
+
+            let level = appState.store.autoApproveLevel
+            if level > 0 {
+                let allowHere = level >= AutoApproveHelper.levelMultiAccount || accountId == appState.store.currentId
+                if allowHere {
+                    webView.evaluateJavaScript(AutoApproveHelper.buildSyncScript(level: level), completionHandler: nil)
+                }
             }
-        }
 
-        if appState.store.taskBoardEnabled {
-            webView.evaluateJavaScript(TaskProbeHelper.buildStartScript(), completionHandler: nil)
-        }
+            if appState.store.taskBoardEnabled {
+                webView.evaluateJavaScript(TaskProbeHelper.buildStartScript(), completionHandler: nil)
+            }
 
-        if let pool = appState.activeMergedPool, pool.memberAccountIds.contains(accountId) {
-            let early = MergedPoolBridgeHelper.buildEarlyNetworkSpyScript()
-            let start = MergedPoolBridgeHelper.buildStartBridgeScript(poolId: pool.id, poolName: pool.name, accountId: accountId)
-            webView.evaluateJavaScript(early, completionHandler: nil)
-            webView.evaluateJavaScript(start, completionHandler: nil)
+            if let pool = appState.activeMergedPool, pool.memberAccountIds.contains(accountId) {
+                let early = MergedPoolBridgeHelper.buildEarlyNetworkSpyScript()
+                let start = MergedPoolBridgeHelper.buildStartBridgeScript(poolId: pool.id, poolName: pool.name, accountId: accountId)
+                webView.evaluateJavaScript(early, completionHandler: nil)
+                webView.evaluateJavaScript(start, completionHandler: nil)
+            }
+        } else if MuseUrlHelper.isAntigravityPage(currentUrl) {
+            if let script = AntigravityHansHelper.buildInjectScript(
+                enabled: appState.antigravityHansEnabled,
+                keepEnglishLabels: appState.antigravityKeepEnglishLabels
+            ) {
+                webView.evaluateJavaScript(script, completionHandler: nil)
+            }
         }
     }
 
     public func checkLoginStatus(accountId: Int64) {
         guard let entry = registry.peek(accountId) else { return }
+        let homeURL = appState?.store.findById(accountId)?.homeURL ?? entry.homeURL
         entry.dataStore.httpCookieStore.getAllCookies { [weak self] cookies in
-            let logged = cookies.contains { c in
-                c.name == MuseUrlHelper.loginCookieName
-                    && c.domain.lowercased().contains("muse.ai")
-                    && !c.value.isEmpty
+            let logged: Bool
+            if MuseUrlHelper.isMusePage(homeURL) {
+                logged = cookies.contains { c in
+                    c.name == MuseUrlHelper.loginCookieName
+                        && c.domain.lowercased().contains("muse.ai")
+                        && !c.value.isEmpty
+                }
+            } else if MuseUrlHelper.isXPage(homeURL) {
+                logged = cookies.contains { c in
+                    let domain = c.domain.lowercased()
+                    let isXDomain = domain.contains("x.com") || domain.contains("twitter.com")
+                    return isXDomain && (c.name == "auth_token" || c.name == "ct0") && !c.value.isEmpty
+                }
+            } else if MuseUrlHelper.isAntigravityPage(homeURL) {
+                let authNames: Set<String> = ["SID", "__Secure-1PSID", "__Secure-3PSID", "SAPISID", "OSID"]
+                logged = cookies.contains { c in
+                    let domain = c.domain.lowercased()
+                    let isGoogleDomain = domain.contains("google.com")
+                    return isGoogleDomain && authNames.contains(c.name) && !c.value.isEmpty
+                }
+            } else if let canonical = MuseUrlHelper.canonicalSiteDomain(for: homeURL)?.lowercased() {
+                logged = cookies.contains { c in
+                    c.domain.lowercased().contains(canonical) && !c.value.isEmpty
+                }
+            } else {
+                logged = false
             }
             DispatchQueue.main.async {
                 self?.appState?.updateLoginState(accountId: accountId, logged: logged)
@@ -288,14 +396,18 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         wv.uiDelegate = self
         wv.tag = Int(account.id)
 
-        let entry = Entry(accountId: account.id, proxySignature: proxySignature, webView: wv, dataStore: dataStore)
+        let entry = Entry(accountId: account.id, proxySignature: proxySignature, webView: wv, dataStore: dataStore, homeURL: account.homeURL)
 
         progressObservations[account.id] = wv.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
             guard let self else { return }
             let accId = Int64(view.tag)
+            let progress = view.estimatedProgress
             DispatchQueue.main.async {
-                if accId == self.appState?.store.currentId {
-                    self.appState?.pageProgress = view.estimatedProgress
+                if let e = self.registry.peek(accId) {
+                    e.estimatedProgress = progress
+                }
+                if accId == self.appState?.currentAccountId && self.appState?.isBlankStartScreen == false {
+                    self.appState?.pageProgress = progress
                 }
             }
         }
@@ -304,14 +416,50 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             let accId = Int64(view.tag)
             let urlStr = view.url?.absoluteString ?? ""
             DispatchQueue.main.async {
-                let ext = MuseUrlHelper.isExternalPage(urlStr)
+                let home = self.appState?.store.findById(accId)?.homeURL ?? MuseUrlHelper.startURL
+                let ext = MuseUrlHelper.isExternalPage(urlStr, homeURL: home)
                 if let e = self.registry.peek(accId) {
                     e.currentURL = urlStr
                     e.isExternalPage = ext
                 }
-                if accId == self.appState?.store.currentId {
+                if accId == self.appState?.currentAccountId && self.appState?.isBlankStartScreen == false {
                     self.appState?.isExternalPage = ext
                     self.appState?.currentURL = urlStr
+                }
+                if MuseUrlHelper.isAntigravityPage(urlStr),
+                   let appState = self.appState,
+                   appState.antigravityHansEnabled,
+                   let script = AntigravityHansHelper.buildInjectScript(
+                       enabled: true,
+                       keepEnglishLabels: appState.antigravityKeepEnglishLabels
+                   ) {
+                    view.evaluateJavaScript(script, completionHandler: nil)
+                }
+            }
+        }
+        canGoBackObservations[account.id] = wv.observe(\.canGoBack, options: [.new]) { [weak self] view, _ in
+            guard let self else { return }
+            let accId = Int64(view.tag)
+            let value = view.canGoBack
+            DispatchQueue.main.async {
+                if let e = self.registry.peek(accId) {
+                    e.canGoBack = value
+                }
+                if accId == self.appState?.currentAccountId && self.appState?.isBlankStartScreen == false {
+                    self.appState?.canGoBack = value
+                }
+            }
+        }
+        canGoForwardObservations[account.id] = wv.observe(\.canGoForward, options: [.new]) { [weak self] view, _ in
+            guard let self else { return }
+            let accId = Int64(view.tag)
+            let value = view.canGoForward
+            DispatchQueue.main.async {
+                if let e = self.registry.peek(accId) {
+                    e.canGoForward = value
+                }
+                if accId == self.appState?.currentAccountId && self.appState?.isBlankStartScreen == false {
+                    self.appState?.canGoForward = value
                 }
             }
         }

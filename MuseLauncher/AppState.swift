@@ -27,6 +27,14 @@ public final class AppState: ObservableObject {
     @Published public var pageProgress: Double = 0
     @Published public var isExternalPage: Bool = false
     @Published public var currentURL: String = MuseUrlHelper.startURL
+    @Published public var isBlankStartScreen: Bool = false
+    @Published public var showAddressBar: Bool = false
+    @Published public var canGoBack: Bool = false
+    @Published public var canGoForward: Bool = false
+    @Published public var startupMode: String = AccountsStore.startupModeLastUsed
+    @Published public var startupAccountId: Int64 = 0
+    @Published public var antigravityHansEnabled: Bool = true
+    @Published public var antigravityKeepEnglishLabels: Bool = false
 
     @Published public var tasks: [TaskBoardStore.TaskBrief] = []
     @Published public var subscriptionList: [ProxySubscription] = []
@@ -45,6 +53,7 @@ public final class AppState: ObservableObject {
 
     // Navigation sheets
     @Published public var editingAccount: Account?
+    @Published public var showAddAccountSheet: Bool = false
     @Published public var showGlobalSettings: Bool = false
     @Published public var showTaskBoard: Bool = false
     @Published public var showMergedPoolConfig: Bool = false
@@ -82,13 +91,39 @@ public final class AppState: ObservableObject {
     public init() {
         self.store = AccountsStore()
         self.accounts = store.accounts
-        self.currentAccountId = store.currentId
         self.isFullscreen = store.isFullscreen
         self.themeMode = store.themeMode
         self.languagePref = store.languagePref
+        self.startupMode = store.startupMode
+        self.startupAccountId = store.startupAccountId
+        self.antigravityHansEnabled = store.antigravityHansEnabled
+        self.antigravityKeepEnglishLabels = store.antigravityKeepEnglishLabels
         self.pools = mergedPools.pools
         self.subscriptionList = subscriptions.subscriptions
         self.installedPlugins = pluginManager.listInstalled()
+
+        switch store.startupMode {
+        case AccountsStore.startupModeBlank:
+            self.currentAccountId = store.currentId
+            self.isBlankStartScreen = true
+            self.currentURL = ""
+            self.isExternalPage = false
+        case AccountsStore.startupModeFixedAccount:
+            if let fixed = store.findById(store.startupAccountId) {
+                self.currentAccountId = fixed.id
+                store.setCurrentId(fixed.id)
+                self.isBlankStartScreen = false
+                self.currentURL = fixed.homeURL
+            } else {
+                self.currentAccountId = store.currentId
+                self.isBlankStartScreen = false
+                self.currentURL = accounts.first(where: { $0.id == store.currentId })?.homeURL ?? MuseUrlHelper.startURL
+            }
+        default:
+            self.currentAccountId = store.currentId
+            self.isBlankStartScreen = false
+            self.currentURL = accounts.first(where: { $0.id == store.currentId })?.homeURL ?? MuseUrlHelper.startURL
+        }
 
         webViewPool.appState = self
         EmbeddedProxyRuntime.shared.sync(accounts: accounts)
@@ -115,6 +150,7 @@ public final class AppState: ObservableObject {
 
     public func switchAccount(id: Int64, targetURL: String? = nil) {
         guard accounts.contains(where: { $0.id == id }) else { return }
+        isBlankStartScreen = false
         currentAccountId = id
         store.setCurrentId(id)
         if let pool = activeMergedPool, pool.memberAccountIds.contains(id) {
@@ -125,9 +161,21 @@ public final class AppState: ObservableObject {
         }
         if let acct = currentAccount {
             _ = webViewPool.webView(for: acct, initialURL: targetURL)
+            webViewPool.syncNavigationStateToAppState(accountId: id)
             webViewPool.checkLoginStatus(accountId: id)
         }
         isDrawerOpen = false
+    }
+
+    public func enterBlankStartScreen() {
+        activeMergedPoolId = nil
+        isBlankStartScreen = true
+        isDrawerOpen = false
+        pageProgress = 0
+        isExternalPage = false
+        canGoBack = false
+        canGoForward = false
+        currentURL = ""
     }
 
     public func activateMergedPool(_ pool: MergedPoolStore.MergedAccountPool) {
@@ -142,8 +190,19 @@ public final class AppState: ObservableObject {
 
     @discardableResult
     public func addAccount() -> Account {
-        let inheritProxy = currentAccount?.proxy ?? ""
-        let acct = store.addAccount(proxy: inheritProxy)
+        addAccount(name: nil, avatar: "", proxy: nil, tags: [], homeURL: MuseUrlHelper.startURL)
+    }
+
+    @discardableResult
+    public func addAccount(
+        name: String? = nil,
+        avatar: String = "",
+        proxy: String? = nil,
+        tags: [String] = [],
+        homeURL: String = MuseUrlHelper.startURL
+    ) -> Account {
+        let inheritProxy = proxy ?? (currentAccount?.proxy ?? "")
+        let acct = store.addAccount(name: name, avatar: avatar, proxy: inheritProxy, tags: tags, homeURL: homeURL)
         accounts = store.accounts
         EmbeddedProxyRuntime.shared.sync(accounts: accounts)
         switchAccount(id: acct.id)
@@ -151,14 +210,26 @@ public final class AppState: ObservableObject {
     }
 
     public func saveAccount(_ updated: Account) {
-        let oldProxy = store.findById(updated.id)?.proxy
+        let old = store.findById(updated.id)
+        let oldProxy = old?.proxy
+        let oldHomeURL = old?.homeURL
         store.updateAccount(updated)
         accounts = store.accounts
         let runtimeChanged = EmbeddedProxyRuntime.shared.sync(accounts: accounts)
         if oldProxy != updated.proxy || runtimeChanged {
             webViewPool.destroyWebView(forAccountId: updated.id)
-            if updated.id == currentAccountId {
+            if !isBlankStartScreen && updated.id == currentAccountId {
                 _ = webViewPool.webView(for: updated)
+                webViewPool.syncNavigationStateToAppState(accountId: updated.id)
+            }
+        } else if oldHomeURL != updated.homeURL {
+            if webViewPool.existingWebView(forAccountId: updated.id) != nil {
+                webViewPool.navigate(accountId: updated.id, to: updated.homeURL)
+                webViewPool.checkLoginStatus(accountId: updated.id)
+            }
+            if !isBlankStartScreen && updated.id == currentAccountId {
+                currentURL = updated.homeURL
+                isExternalPage = false
             }
         }
     }
@@ -169,11 +240,18 @@ public final class AppState: ObservableObject {
         AvatarStore.shared.delete(for: id)
         store.deleteAccount(id: id)
         accounts = store.accounts
+        startupMode = store.startupMode
+        startupAccountId = store.startupAccountId
         EmbeddedProxyRuntime.shared.sync(accounts: accounts)
         pools = mergedPools.pools
         tasks = taskBoard.listSorted()
         if accounts.isEmpty {
             _ = addAccount()
+        } else if isBlankStartScreen {
+            if !accounts.contains(where: { $0.id == currentAccountId }) {
+                currentAccountId = accounts[0].id
+                store.setCurrentId(currentAccountId)
+            }
         } else if currentAccountId == id || !accounts.contains(where: { $0.id == currentAccountId }) {
             switchAccount(id: accounts[0].id)
         }
@@ -219,6 +297,86 @@ public final class AppState: ObservableObject {
     public func setLanguage(_ pref: String) {
         languagePref = LocaleHelper.normalize(pref)
         store.languagePref = languagePref
+    }
+
+    public func setStartupMode(_ mode: String) {
+        store.startupMode = mode
+        startupMode = store.startupMode
+        if startupMode == AccountsStore.startupModeFixedAccount && store.findById(startupAccountId) == nil,
+           let first = accounts.first {
+            store.startupAccountId = first.id
+            startupAccountId = first.id
+        }
+    }
+
+    public func setStartupAccount(_ accountId: Int64, switchModeToFixed: Bool = true) {
+        guard store.findById(accountId) != nil else { return }
+        store.startupAccountId = accountId
+        startupAccountId = accountId
+        if switchModeToFixed {
+            store.startupMode = AccountsStore.startupModeFixedAccount
+            startupMode = store.startupMode
+        }
+    }
+
+    public func setAntigravityHansEnabled(_ enabled: Bool) {
+        antigravityHansEnabled = enabled
+        store.antigravityHansEnabled = enabled
+        webViewPool.syncAntigravityHansToAll(
+            enabled: enabled,
+            keepEnglishLabels: antigravityKeepEnglishLabels
+        )
+    }
+
+    public func setAntigravityKeepEnglishLabels(_ keep: Bool) {
+        antigravityKeepEnglishLabels = keep
+        store.antigravityKeepEnglishLabels = keep
+        webViewPool.syncAntigravityHansToAll(
+            enabled: antigravityHansEnabled,
+            keepEnglishLabels: keep
+        )
+    }
+
+    public func updateAntigravityHansDictionary() async -> Result<String, Error> {
+        do {
+            let ver = try await AntigravityHansHelper.updateFromGitHub(
+                proxy: currentAccount?.proxy,
+                accountId: currentAccount?.id
+            )
+            webViewPool.syncAntigravityHansToAll(
+                enabled: antigravityHansEnabled,
+                keepEnglishLabels: antigravityKeepEnglishLabels,
+                forceReinstall: true
+            )
+            showToast(Strings.t("汉化词库已更新 (\(ver))", "Translation dictionary updated (\(ver))", langPref: languagePref))
+            return .success(ver)
+        } catch {
+            showToast(Strings.t("汉化词库更新失败：\(error.localizedDescription)", "Dictionary update failed: \(error.localizedDescription)", langPref: languagePref))
+            return .failure(error)
+        }
+    }
+
+    public func resetAntigravityHansDictionary() {
+        AntigravityHansHelper.clearCachedUpdate()
+        webViewPool.syncAntigravityHansToAll(
+            enabled: antigravityHansEnabled,
+            keepEnglishLabels: antigravityKeepEnglishLabels,
+            forceReinstall: true
+        )
+        showToast(Strings.t("已恢复内置汉化词库", "Restored bundled translation dictionary", langPref: languagePref))
+    }
+
+    public func navigateCurrentAccount(to rawURL: String) {
+        guard let normalized = MuseUrlHelper.normalizeUserInputURL(rawURL) else {
+            showToast(Strings.t("请输入有效的网址（如 x.com 或 https://...）", "Please enter a valid URL", langPref: languagePref))
+            return
+        }
+        guard let acct = currentAccount else { return }
+        if isBlankStartScreen {
+            switchAccount(id: acct.id, targetURL: normalized)
+        } else {
+            webViewPool.navigate(accountId: acct.id, to: normalized)
+        }
     }
 
     public func setAutoApproveLevel(_ level: Int) {
@@ -326,7 +484,7 @@ public final class AppState: ObservableObject {
     }
 
     public func accountName(_ id: Int64) -> String {
-        accounts.first(where: { $0.id == id })?.name ?? "Muse \(id)"
+        accounts.first(where: { $0.id == id })?.name ?? "账号 \(id)"
     }
 
     public func handleDeepLink(_ url: URL) {

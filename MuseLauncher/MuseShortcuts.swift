@@ -3,8 +3,8 @@ import Foundation
 
 /// Apple Shortcuts / Spotlight intent replacing Android home-screen pinned shortcuts.
 public struct OpenMuseAccountIntent: AppIntent {
-    public static var title: LocalizedStringResource = "Open Muse Account"
-    public static var description = IntentDescription("Opens a specific isolated account in Muse Launcher.")
+    public static var title: LocalizedStringResource = "打开网页多开账号"
+    public static var description = IntentDescription("Opens a specific isolated account in 网页多开.")
     public static var openAppWhenRun: Bool = true
 
     @Parameter(title: "Account ID")
