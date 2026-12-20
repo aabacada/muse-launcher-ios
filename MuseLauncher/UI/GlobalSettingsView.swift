@@ -22,6 +22,7 @@ public struct GlobalSettingsView: View {
     @State private var updatingHansDict = false
     @State private var hansVersionLabel = AntigravityHansHelper.currentVersionLabel()
     @State private var hansHasCache = AntigravityHansHelper.hasCachedUpdate()
+    @State private var passwordSheetMode: AppPasswordConfigSheet.Mode?
 
     public init() {}
 
@@ -57,6 +58,58 @@ public struct GlobalSettingsView: View {
                             ForEach(state.accounts) { acct in
                                 Text("\(acct.name) (\(acct.siteHost))").tag(acct.id)
                             }
+                        }
+                    }
+                }
+
+                Section(
+                    header: Text(zh ? "应用密码锁" : "App Passcode Lock"),
+                    footer: Text(zh
+                        ? "开启后，每次打开应用或从后台切回时都需要输入密码才能解锁，可填写密码提示词帮助记忆。密码仅保存加盐 SHA-256 哈希。"
+                        : "When enabled, a passcode is required to open the app or return from background. Only salted SHA-256 hashes are stored.")
+                ) {
+                    HStack {
+                        Text(zh ? "当前状态" : "Status")
+                        Spacer()
+                        Text(state.appLockEnabled ? (zh ? "已开启" : "Enabled") : (zh ? "未开启" : "Off"))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundColor(state.appLockEnabled ? .green : .secondary)
+                    }
+
+                    if !state.appLockEnabled {
+                        Button {
+                            passwordSheetMode = .setup
+                        } label: {
+                            Label(zh ? "设置应用密码" : "Set App Passcode", systemImage: "lock.fill")
+                        }
+                    } else {
+                        if !state.appLockHint.isEmpty {
+                            HStack {
+                                Text(zh ? "密码提示词" : "Hint")
+                                Spacer()
+                                Text(state.appLockHint)
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Button {
+                            passwordSheetMode = .change
+                        } label: {
+                            Label(zh ? "修改密码与提示词" : "Change Passcode & Hint", systemImage: "key.fill")
+                        }
+                        Button {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                state.lockAppIfEnabled()
+                            }
+                        } label: {
+                            Label(zh ? "立即锁定应用" : "Lock App Now", systemImage: "lock.shield")
+                        }
+                        Button(role: .destructive) {
+                            passwordSheetMode = .disable
+                        } label: {
+                            Label(zh ? "关闭应用密码" : "Disable Passcode", systemImage: "lock.open")
                         }
                     }
                 }
@@ -249,6 +302,9 @@ public struct GlobalSettingsView: View {
             }
             .sheet(isPresented: $showSubscriptions) {
                 SubscriptionPickerView().environmentObject(state)
+            }
+            .sheet(item: $passwordSheetMode) { mode in
+                AppPasswordConfigSheet(mode: mode).environmentObject(state)
             }
             .sheet(isPresented: $showExportSheet) {
                 if let exportURL {

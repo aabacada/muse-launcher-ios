@@ -19,6 +19,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         public let dataStore: WKWebsiteDataStore
         public var homeURL: String
         public var currentURL: String
+        public var pageTitle: String = ""
         public var estimatedProgress: Double = 0
         public var isExternalPage: Bool = false
         public var canGoBack: Bool = false
@@ -53,6 +54,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
     private let registry: LruAccountRegistry<Entry>
     private var progressObservations: [Int64: NSKeyValueObservation] = [:]
     private var urlObservations: [Int64: NSKeyValueObservation] = [:]
+    private var titleObservations: [Int64: NSKeyValueObservation] = [:]
     private var canGoBackObservations: [Int64: NSKeyValueObservation] = [:]
     private var canGoForwardObservations: [Int64: NSKeyValueObservation] = [:]
     private var activeMediaStreams: [String: (token: String, accountId: Int64, tempURL: URL, handle: FileHandle?, kind: String, name: String)] = [:]
@@ -105,6 +107,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
     public func destroyWebView(forAccountId id: Int64) {
         progressObservations.removeValue(forKey: id)?.invalidate()
         urlObservations.removeValue(forKey: id)?.invalidate()
+        titleObservations.removeValue(forKey: id)?.invalidate()
         canGoBackObservations.removeValue(forKey: id)?.invalidate()
         canGoForwardObservations.removeValue(forKey: id)?.invalidate()
         guard let entry = registry.remove(id) else { return }
@@ -176,16 +179,19 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             let resolvedURL = (liveURL?.isEmpty == false) ? liveURL! : entry.currentURL
             let ext = MuseUrlHelper.isExternalPage(resolvedURL, homeURL: home)
             entry.currentURL = resolvedURL
+            entry.pageTitle = entry.webView.title ?? entry.pageTitle
             entry.isExternalPage = ext
             entry.canGoBack = entry.webView.canGoBack
             entry.canGoForward = entry.webView.canGoForward
             appState.currentURL = resolvedURL
+            appState.currentPageTitle = entry.pageTitle
             appState.isExternalPage = ext
             appState.canGoBack = entry.canGoBack
             appState.canGoForward = entry.canGoForward
             appState.pageProgress = entry.webView.estimatedProgress
         } else {
             appState.currentURL = home
+            appState.currentPageTitle = ""
             appState.isExternalPage = false
             appState.canGoBack = false
             appState.canGoForward = false
@@ -437,6 +443,19 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
                 }
             }
         }
+        titleObservations[account.id] = wv.observe(\.title, options: [.new]) { [weak self] view, _ in
+            guard let self else { return }
+            let accId = Int64(view.tag)
+            let titleStr = view.title ?? ""
+            DispatchQueue.main.async {
+                if let e = self.registry.peek(accId) {
+                    e.pageTitle = titleStr
+                }
+                if accId == self.appState?.currentAccountId && self.appState?.isBlankStartScreen == false {
+                    self.appState?.currentPageTitle = titleStr
+                }
+            }
+        }
         canGoBackObservations[account.id] = wv.observe(\.canGoBack, options: [.new]) { [weak self] view, _ in
             guard let self else { return }
             let accId = Int64(view.tag)
@@ -587,6 +606,13 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
             decisionHandler(.allow)
             return
         }
+        if MuseUrlHelper.shouldPromptExternalAppLaunch(url) {
+            decisionHandler(.cancel)
+            DispatchQueue.main.async { [weak self] in
+                self?.appState?.requestExternalAppJump(url)
+            }
+            return
+        }
         if MuseUrlHelper.isWebViewInternalScheme(url.scheme) {
             if navigationAction.shouldPerformDownload {
                 decisionHandler(.download)
@@ -594,8 +620,10 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
                 decisionHandler(.allow)
             }
         } else {
-            UIApplication.shared.open(url)
             decisionHandler(.cancel)
+            DispatchQueue.main.async { [weak self] in
+                self?.appState?.requestExternalAppJump(url)
+            }
         }
     }
 
@@ -617,7 +645,13 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
 
     public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-            webView.load(URLRequest(url: url))
+            if MuseUrlHelper.shouldPromptExternalAppLaunch(url) {
+                DispatchQueue.main.async { [weak self] in
+                    self?.appState?.requestExternalAppJump(url)
+                }
+            } else {
+                webView.load(URLRequest(url: url))
+            }
         }
         return nil
     }

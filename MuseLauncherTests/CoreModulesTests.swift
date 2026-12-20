@@ -333,4 +333,79 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertTrue(syncJS.contains("antigravityHansLang', 'zh'"))
         XCTAssertTrue(syncJS.contains("antigravityHansEnglishLabels', '1'"))
     }
+
+    func testBookmarksExternalJumpFeedbackIconAndAppLock() {
+        // Global Bookmarks Store
+        let bmKV = InMemoryKeyValueStore()
+        let bmStore = BookmarksStore(store: bmKV)
+        XCTAssertTrue(bmStore.bookmarks.isEmpty)
+        XCTAssertNil(bmStore.add(title: "Bad", url: "not a url"))
+        let b1 = bmStore.add(title: "X Home", url: "x.com")
+        XCTAssertNotNil(b1)
+        XCTAssertEqual(b1?.url, "https://x.com/")
+        XCTAssertTrue(bmStore.containsURL("https://x.com/"))
+        // Duplicate URL updates title instead of adding duplicate row
+        let b1Updated = bmStore.add(title: "Twitter / X", url: "https://x.com/")
+        XCTAssertEqual(bmStore.bookmarks.count, 1)
+        XCTAssertEqual(b1Updated?.title, "Twitter / X")
+        let b2 = bmStore.add(title: "AG", url: "https://antigravity.google.com/")
+        XCTAssertEqual(bmStore.bookmarks.count, 2)
+        // Reorder & persist
+        bmStore.move(fromOffsets: IndexSet(integer: 0), toOffset: 2)
+        let reloaded = BookmarksStore(store: bmKV)
+        XCTAssertEqual(reloaded.bookmarks.count, 2)
+        XCTAssertEqual(reloaded.bookmarks.last?.id, b2?.id)
+        if let b1Id = b1?.id {
+            reloaded.delete(id: b1Id)
+            XCTAssertEqual(reloaded.bookmarks.count, 1)
+        }
+
+        // External app redirect detection
+        XCTAssertTrue(MuseUrlHelper.shouldPromptExternalAppLaunch(URL(string: "twitter://timeline")))
+        XCTAssertTrue(MuseUrlHelper.shouldPromptExternalAppLaunch(URL(string: "x://home")))
+        XCTAssertTrue(MuseUrlHelper.shouldPromptExternalAppLaunch(URL(string: "itms-apps://apps.apple.com/app/id333903271")))
+        XCTAssertTrue(MuseUrlHelper.shouldPromptExternalAppLaunch(URL(string: "https://apps.apple.com/us/app/x/id333903271")))
+        XCTAssertFalse(MuseUrlHelper.shouldPromptExternalAppLaunch(URL(string: "https://x.com/home")))
+        XCTAssertFalse(MuseUrlHelper.shouldPromptExternalAppLaunch(URL(string: "https://muse.ai/")))
+        XCTAssertFalse(MuseUrlHelper.shouldPromptExternalAppLaunch(URL(string: "about:blank")))
+        XCTAssertEqual(MuseUrlHelper.externalLaunchKey(for: URL(string: "twitter://timeline")!), "x-app")
+        XCTAssertEqual(MuseUrlHelper.externalLaunchKey(for: URL(string: "x://home")!), "x-app")
+        XCTAssertEqual(MuseUrlHelper.externalLaunchKey(for: URL(string: "https://apps.apple.com/app/id1")!), "appstore")
+        XCTAssertEqual(MuseUrlHelper.externalAppDisplayName(for: URL(string: "twitter://post")!, chinese: true), "X (Twitter)")
+        XCTAssertEqual(MuseUrlHelper.externalAppDisplayName(for: URL(string: "https://apps.apple.com/app/id1")!, chinese: true), "App Store")
+
+        // Antigravity top-bar Send Feedback icon-only preservation
+        let fbScript = AntigravityHansHelper.buildFeedbackIconOnlyScript()
+        XCTAssertTrue(fbScript.contains("data-webmulti-fb-label"))
+        XCTAssertTrue(fbScript.contains("data-webmulti-fb-direct"))
+        let disabledInject = AntigravityHansHelper.buildInjectScript(enabled: false, keepEnglishLabels: false) ?? ""
+        XCTAssertTrue(disabledInject.contains("Send Feedback"))
+        XCTAssertTrue(disabledInject.contains("webmulti-agy-feedback-style"))
+
+        // App Lock Manager (salted SHA-256 + hint + verify + change + disable)
+        let lockKV = InMemoryKeyValueStore()
+        let lock = AppLockManager(store: lockKV, useKeychain: false)
+        XCTAssertFalse(lock.isEnabled)
+        XCTAssertFalse(lock.verify("1234"))
+        XCTAssertTrue(lock.setPassword("secret123", hint: "常用暗号"))
+        XCTAssertTrue(lock.isEnabled)
+        XCTAssertEqual(lock.passwordHint, "常用暗号")
+        XCTAssertTrue(lock.verify("secret123"))
+        XCTAssertFalse(lock.verify("wrong"))
+        // Persistence across re-init
+        let lockReloaded = AppLockManager(store: lockKV, useKeychain: false)
+        XCTAssertTrue(lockReloaded.isEnabled)
+        XCTAssertTrue(lockReloaded.verify("secret123"))
+        // Change password rejects wrong old, accepts right old
+        XCTAssertFalse(lockReloaded.changePassword(oldPassword: "bad", newPassword: "newpw", hint: "h2"))
+        XCTAssertTrue(lockReloaded.changePassword(oldPassword: "secret123", newPassword: "newpw", hint: "新提示"))
+        XCTAssertEqual(lockReloaded.passwordHint, "新提示")
+        XCTAssertFalse(lockReloaded.verify("secret123"))
+        XCTAssertTrue(lockReloaded.verify("newpw"))
+        // Disable rejects wrong old, clears on right old
+        XCTAssertFalse(lockReloaded.disable(oldPassword: "secret123"))
+        XCTAssertTrue(lockReloaded.disable(oldPassword: "newpw"))
+        XCTAssertFalse(lockReloaded.isEnabled)
+        XCTAssertEqual(lockReloaded.passwordHint, "")
+    }
 }

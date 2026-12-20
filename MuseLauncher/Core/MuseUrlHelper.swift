@@ -187,6 +187,64 @@ public enum MuseUrlHelper {
         }
     }
 
+    public static func isAppStoreRedirectURL(_ url: URL?) -> Bool {
+        guard let url, let scheme = url.scheme?.lowercased(), !scheme.isEmpty else { return false }
+        if scheme == "itms-apps" || scheme == "itms-appss" || scheme == "itms" {
+            return true
+        }
+        if scheme == "http" || scheme == "https", let host = url.host?.lowercased() {
+            return isHostOrSubdomain(host, domain: "apps.apple.com")
+                || isHostOrSubdomain(host, domain: "itunes.apple.com")
+        }
+        return false
+    }
+
+    public static func shouldPromptExternalAppLaunch(_ url: URL?) -> Bool {
+        guard let url, let scheme = url.scheme?.lowercased(), !scheme.isEmpty else { return false }
+        if isAppStoreRedirectURL(url) { return true }
+        return !isWebViewInternalScheme(scheme)
+    }
+
+    public static func externalLaunchKey(for url: URL) -> String {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "twitter" || scheme == "x" {
+            return "x-app"
+        }
+        if isAppStoreRedirectURL(url) {
+            return "appstore"
+        }
+        if !scheme.isEmpty {
+            return scheme
+        }
+        return url.absoluteString.lowercased()
+    }
+
+    public static func externalAppDisplayName(for url: URL, chinese: Bool) -> String {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "twitter" || scheme == "x" {
+            return "X (Twitter)"
+        }
+        if isAppStoreRedirectURL(url) {
+            return "App Store"
+        }
+        switch scheme {
+        case "weixin", "wechat":
+            return chinese ? "微信" : "WeChat"
+        case "alipays", "alipay":
+            return chinese ? "支付宝" : "Alipay"
+        case "tg", "telegram":
+            return "Telegram"
+        case "mailto":
+            return chinese ? "邮件应用" : "Mail"
+        case "tel":
+            return chinese ? "电话" : "Phone"
+        default:
+            if !scheme.isEmpty { return scheme }
+            if let host = url.host, !host.isEmpty { return host }
+            return chinese ? "外部应用" : "External App"
+        }
+    }
+
     public static func findLastMuseHistoryStep(_ historyUrls: [String], currentIndex: Int) -> Int {
         findLastHomeHistoryStep(historyUrls, currentIndex: currentIndex, homeURL: startURL)
     }

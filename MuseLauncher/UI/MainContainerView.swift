@@ -38,7 +38,9 @@ public struct MainContainerView: View {
                     }
 
                     ZStack {
-                        if state.isBlankStartScreen {
+                        if state.isAppLocked {
+                            p.chatBg
+                        } else if state.isBlankStartScreen {
                             blankStartView(palette: p)
                         } else if let acct = state.currentAccount {
                             let wv = state.webViewPool.webView(for: acct)
@@ -138,6 +140,12 @@ public struct MainContainerView: View {
                     .frame(width: min(UIScreen.main.bounds.width * 0.82, 320))
                     .transition(.move(edge: .leading))
             }
+
+            if state.isAppLocked {
+                AppLockOverlayView()
+                    .transition(.opacity)
+                    .zIndex(999)
+            }
         }
         .preferredColorScheme(state.effectiveIsDark ? .dark : .light)
         .onAppear {
@@ -168,6 +176,9 @@ public struct MainContainerView: View {
         }
         .sheet(isPresented: $state.showAddAccountSheet) {
             AddAccountSheetView().environmentObject(state)
+        }
+        .sheet(isPresented: $state.showBookmarksSheet) {
+            BookmarksSheetView().environmentObject(state)
         }
         .sheet(isPresented: $state.showGlobalSettings) {
             GlobalSettingsView().environmentObject(state)
@@ -232,6 +243,30 @@ public struct MainContainerView: View {
                     state.balanceConfirmPoolId = nil
                 }
             )
+        }
+        .alert(
+            Strings.t("允许跳转到外部应用？", "Allow Opening External App?", langPref: state.languagePref),
+            isPresented: Binding(
+                get: { state.pendingExternalJump != nil },
+                set: { if !$0 { state.denyPendingExternalJump(blockForSession: false) } }
+            ),
+            presenting: state.pendingExternalJump
+        ) { jump in
+            Button(Strings.t("允许跳转", "Allow", langPref: state.languagePref)) {
+                state.allowPendingExternalJump()
+            }
+            Button(Strings.t("本次会话不再提示「\(jump.appName)」", "Block \(jump.appName) This Session", langPref: state.languagePref), role: .destructive) {
+                state.denyPendingExternalJump(blockForSession: true)
+            }
+            Button(Strings.t("拒绝", "Deny", langPref: state.languagePref), role: .cancel) {
+                state.denyPendingExternalJump(blockForSession: false)
+            }
+        } message: { jump in
+            Text(Strings.t(
+                "当前网页请求打开「\(jump.appName)」：\n\(jump.url.absoluteString)",
+                "This page wants to open \"\(jump.appName)\":\n\(jump.url.absoluteString)",
+                langPref: state.languagePref
+            ))
         }
     }
 
@@ -444,15 +479,16 @@ public struct MainContainerView: View {
     private func addressControlBar(palette p: ThemePalette) -> some View {
         let zh = Strings.isZh(state.languagePref)
         let isAntigravity = MuseUrlHelper.isAntigravityPage(state.currentURL)
+        let isBookmarked = state.isCurrentURLBookmarked()
 
-        return HStack(spacing: 6) {
+        return HStack(spacing: 4) {
             Button {
                 state.webViewPool.goBack(accountId: state.currentAccountId)
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(state.canGoBack ? p.iconPrimary : p.textDim.opacity(0.5))
-                    .frame(width: 26, height: 30)
+                    .frame(width: 24, height: 30)
             }
             .disabled(!state.canGoBack)
 
@@ -460,9 +496,9 @@ public struct MainContainerView: View {
                 state.webViewPool.goForward(accountId: state.currentAccountId)
             } label: {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(state.canGoForward ? p.iconPrimary : p.textDim.opacity(0.5))
-                    .frame(width: 26, height: 30)
+                    .frame(width: 24, height: 30)
             }
             .disabled(!state.canGoForward)
 
@@ -472,7 +508,7 @@ public struct MainContainerView: View {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(p.iconPrimary)
-                    .frame(width: 26, height: 30)
+                    .frame(width: 24, height: 30)
             }
 
             Button {
@@ -481,8 +517,19 @@ public struct MainContainerView: View {
                 Image(systemName: "house")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(p.iconPrimary)
-                    .frame(width: 26, height: 30)
+                    .frame(width: 24, height: 30)
             }
+
+            Button {
+                addressFieldFocused = false
+                state.showBookmarksSheet = true
+            } label: {
+                Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(isBookmarked ? p.blue : p.iconPrimary)
+                    .frame(width: 24, height: 30)
+            }
+            .accessibilityLabel(zh ? "书签" : "Bookmarks")
 
             HStack(spacing: 4) {
                 TextField(zh ? "输入网址…" : "Enter URL…", text: $addressInput)

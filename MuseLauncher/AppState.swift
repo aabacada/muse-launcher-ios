@@ -1,11 +1,21 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 /// Central observable state coordinating accounts, stores, WebViews, merged pools,
 /// task board, plugins, shared spaces, workflows, and updates.
 @MainActor
 public final class AppState: ObservableObject {
+    public struct PendingExternalJump: Identifiable, Equatable {
+        public let id = UUID()
+        public let url: URL
+        public let targetKey: String
+        public let appName: String
+    }
+
     public let store: AccountsStore
+    public let bookmarksStore = BookmarksStore()
+    public let appLock = AppLockManager()
     public let subscriptions = SubscriptionStore()
     public let taskBoard = TaskBoardStore()
     public let mergedPools = MergedPoolStore()
@@ -27,8 +37,16 @@ public final class AppState: ObservableObject {
     @Published public var pageProgress: Double = 0
     @Published public var isExternalPage: Bool = false
     @Published public var currentURL: String = MuseUrlHelper.startURL
+    @Published public var currentPageTitle: String = ""
     @Published public var isBlankStartScreen: Bool = false
     @Published public var showAddressBar: Bool = false
+    @Published public var showBookmarksSheet: Bool = false
+    @Published public var bookmarks: [Bookmark] = []
+    @Published public var pendingExternalJump: PendingExternalJump?
+    private var sessionBlockedExternalKeys: Set<String> = []
+    @Published public var appLockEnabled: Bool = false
+    @Published public var appLockHint: String = ""
+    @Published public var isAppLocked: Bool = false
     @Published public var canGoBack: Bool = false
     @Published public var canGoForward: Bool = false
     @Published public var startupMode: String = AccountsStore.startupModeLastUsed
@@ -91,6 +109,10 @@ public final class AppState: ObservableObject {
     public init() {
         self.store = AccountsStore()
         self.accounts = store.accounts
+        self.bookmarks = bookmarksStore.bookmarks
+        self.appLockEnabled = appLock.isEnabled
+        self.appLockHint = appLock.passwordHint
+        self.isAppLocked = appLock.isEnabled
         self.isFullscreen = store.isFullscreen
         self.themeMode = store.themeMode
         self.languagePref = store.languagePref
@@ -377,6 +399,116 @@ public final class AppState: ObservableObject {
         } else {
             webViewPool.navigate(accountId: acct.id, to: normalized)
         }
+    }
+
+    // MARK: - Bookmarks
+
+    public func isCurrentURLBookmarked() -> Bool {
+        bookmarksStore.containsURL(currentURL)
+    }
+
+    @discardableResult
+    public func addBookmark(title: String, url: String) -> Bookmark? {
+        let created = bookmarksStore.add(title: title, url: url)
+        bookmarks = bookmarksStore.bookmarks
+        return created
+    }
+
+    @discardableResult
+    public func updateBookmark(_ bookmark: Bookmark) -> Bool {
+        let ok = bookmarksStore.update(bookmark)
+        bookmarks = bookmarksStore.bookmarks
+        return ok
+    }
+
+    public func deleteBookmark(id: String) {
+        bookmarksStore.delete(id: id)
+        bookmarks = bookmarksStore.bookmarks
+    }
+
+    public func moveBookmarks(fromOffsets source: IndexSet, toOffset destination: Int) {
+        bookmarksStore.move(fromOffsets: source, toOffset: destination)
+        bookmarks = bookmarksStore.bookmarks
+    }
+
+    public func openBookmark(_ bookmark: Bookmark) {
+        navigateCurrentAccount(to: bookmark.url)
+        showBookmarksSheet = false
+    }
+
+    // MARK: - External App Redirect Prompt
+
+    public func requestExternalAppJump(_ url: URL) {
+        let key = MuseUrlHelper.externalLaunchKey(for: url)
+        if sessionBlockedExternalKeys.contains(key) {
+            return
+        }
+        if pendingExternalJump?.url == url {
+            return
+        }
+        let appName = MuseUrlHelper.externalAppDisplayName(for: url, chinese: Strings.isZh(languagePref))
+        pendingExternalJump = PendingExternalJump(url: url, targetKey: key, appName: appName)
+    }
+
+    public func allowPendingExternalJump() {
+        guard let jump = pendingExternalJump else { return }
+        pendingExternalJump = nil
+        UIApplication.shared.open(jump.url)
+    }
+
+    public func denyPendingExternalJump(blockForSession: Bool) {
+        if let jump = pendingExternalJump, blockForSession {
+            sessionBlockedExternalKeys.insert(jump.targetKey)
+            showToast(Strings.t(
+                "本次会话已屏蔽跳转至「\(jump.appName)」",
+                "Blocked opening \(jump.appName) for this session",
+                langPref: languagePref
+            ))
+        }
+        pendingExternalJump = nil
+    }
+
+    // MARK: - App Password Lock
+
+    public func lockAppIfEnabled() {
+        if appLockEnabled {
+            isAppLocked = true
+        }
+    }
+
+    public func unlockApp(with password: String) -> Bool {
+        if appLock.verify(password) {
+            isAppLocked = false
+            return true
+        }
+        return false
+    }
+
+    @discardableResult
+    public func enableAppLock(password: String, hint: String) -> Bool {
+        guard appLock.setPassword(password, hint: hint) else { return false }
+        appLockEnabled = appLock.isEnabled
+        appLockHint = appLock.passwordHint
+        return true
+    }
+
+    @discardableResult
+    public func changeAppLock(oldPassword: String, newPassword: String, hint: String) -> Bool {
+        guard appLock.changePassword(oldPassword: oldPassword, newPassword: newPassword, hint: hint) else {
+            return false
+        }
+        appLockEnabled = appLock.isEnabled
+        appLockHint = appLock.passwordHint
+        return true
+    }
+
+    @discardableResult
+    public func disableAppLock(oldPassword: String) -> Bool {
+        guard appLock.disable(oldPassword: oldPassword) else { return false }
+        appLockEnabled = false
+        appLockHint = ""
+        isAppLocked = false
+        return true
     }
 
     public func setAutoApproveLevel(_ level: Int) {
