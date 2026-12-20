@@ -299,6 +299,7 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertEqual(multiDecoded?[1].homeURL, "https://x.com/")
         let exported = AccountBackup.exportJson(multi, includeCredentials: false)
         XCTAssertTrue(exported?.contains("https://x.com/") ?? false)
+        XCTAssertEqual(AccountJsonCodec.fromJsonOrNull(exported)?[1].homeURL, "https://x.com/")
 
         // Store startup mode cleanup & search by homeURL & Antigravity settings
         let kv = InMemoryKeyValueStore()

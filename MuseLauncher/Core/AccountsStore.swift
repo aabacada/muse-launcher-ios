@@ -346,9 +346,20 @@ public final class AccountsStore {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return accounts }
         return accounts.filter { a in
-            a.name.lowercased().contains(q)
-                || a.homeURL.lowercased().contains(q)
-                || a.tags.contains(where: { $0.lowercased().contains(q) })
+            if a.name.lowercased().contains(q)
+                || a.tags.contains(where: { $0.lowercased().contains(q) }) {
+                return true
+            }
+            let host = a.siteHost.lowercased()
+            if q.contains(".") {
+                return host.contains(q)
+            }
+            if q.count >= 3 {
+                let parts = host.split(separator: ".")
+                let stem = parts.count > 1 ? parts.dropLast().joined(separator: ".") : host
+                return stem.contains(q)
+            }
+            return false
         }
     }
 

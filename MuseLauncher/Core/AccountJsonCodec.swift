@@ -21,7 +21,7 @@ public enum AccountJsonCodec {
             }
             arr.append(o)
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: arr, options: []) else {
+        guard let data = try? JSONSerialization.data(withJSONObject: arr, options: [.withoutEscapingSlashes]) else {
             return nil
         }
         return String(data: data, encoding: .utf8)
