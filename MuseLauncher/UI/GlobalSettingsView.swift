@@ -121,11 +121,21 @@ public struct GlobalSettingsView: View {
                 }
 
                 Section(
-                    header: Text(zh ? "Antigravity 网页汉化" : "Antigravity Web Translation"),
+                    header: Text(zh ? "网页汉化与浏览增强" : "Web Translation & Gestures"),
                     footer: Text(zh
-                        ? "基于开源项目 yuexps/Antigravity-Hans，访问 antigravity.google.com（排除登录页）时自动汉化界面，并严格避开代码区与 AI 回复正文。"
-                        : "Powered by yuexps/Antigravity-Hans. Automatically localizes antigravity.google.com UI while isolating code editors and chat messages.")
+                        ? "Antigravity 汉化基于 yuexps/Antigravity-Hans；GitHub 轻量汉化参考 setube/github-chinese（均避开代码与正文）。后台账号收到新回复或通知时，左侧导航栏头像右下角会切换为轻微呼吸的黄点提醒。"
+                        : "Antigravity translation powered by yuexps/Antigravity-Hans; GitHub lite translation inspired by setube/github-chinese. Unread replies or notifications turn the left-rail avatar dot into a breathing yellow indicator.")
                 ) {
+                    Toggle(zh ? "自动汉化 github.com（轻量词表）" : "Translate github.com (Lite)", isOn: Binding(
+                        get: { state.githubHansEnabled },
+                        set: { state.setGithubHansEnabled($0) }
+                    ))
+
+                    Toggle(zh ? "x.com 屏幕中间右滑返回" : "X.com Mid-Screen Swipe Back", isOn: Binding(
+                        get: { state.xSwipeBackEnabled },
+                        set: { state.setXSwipeBackEnabled($0) }
+                    ))
+
                     Toggle(zh ? "自动汉化 antigravity.google.com" : "Translate antigravity.google.com", isOn: Binding(
                         get: { state.antigravityHansEnabled },
                         set: { state.setAntigravityHansEnabled($0) }

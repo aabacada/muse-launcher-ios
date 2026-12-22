@@ -38,13 +38,21 @@ public enum MuseUrlHelper {
             defaultAvatar: "AG",
             defaultNamePrefix: "Antigravity"
         )
+        public static let github = SitePreset(
+            id: "github",
+            name: "GitHub",
+            url: MuseUrlHelper.githubURL,
+            defaultAvatar: "GH",
+            defaultNamePrefix: "GitHub"
+        )
 
-        public static let presets: [SitePreset] = [.muse, .x, .antigravity]
+        public static let presets: [SitePreset] = [.muse, .x, .antigravity, .github]
     }
 
     public static let startURL = "https://muse.ai/"
     public static let xURL = "https://x.com/"
     public static let antigravityURL = "https://antigravity.google.com/"
+    public static let githubURL = "https://github.com/"
     public static let loginCookieName = "hatch_sess"
 
     public static func normalizeUserInputURL(_ raw: String?) -> String? {
@@ -98,6 +106,11 @@ public enum MuseUrlHelper {
         return isHostOrSubdomain(host, domain: "antigravity.google.com")
     }
 
+    public static func isGitHubPage(_ url: String?) -> Bool {
+        guard let host = extractHttpHost(url) else { return false }
+        return isHostOrSubdomain(host, domain: "github.com")
+    }
+
     public static func canonicalSiteDomain(for url: String?) -> String? {
         guard var host = extractHttpHost(url) else { return nil }
         for prefix in ["www.", "m.", "mobile."] {
@@ -115,6 +128,7 @@ public enum MuseUrlHelper {
         if isMusePage(homeURL) { return isMusePage(url) }
         if isXPage(homeURL) { return isXPage(url) }
         if isAntigravityPage(homeURL) { return isAntigravityPage(url) }
+        if isGitHubPage(homeURL) { return isGitHubPage(url) }
         guard let targetHost = extractHttpHost(url),
               let homeHost = extractHttpHost(homeURL) else {
             return false
@@ -146,6 +160,7 @@ public enum MuseUrlHelper {
         if isMusePage(url) { return "muse.ai" }
         if isXPage(url) { return "x.com" }
         if isAntigravityPage(url) { return "antigravity.google.com" }
+        if isGitHubPage(url) { return "github.com" }
         return canonicalSiteDomain(for: url) ?? displayHost(url)
     }
 
@@ -153,6 +168,7 @@ public enum MuseUrlHelper {
         if isMusePage(homeURL) { return "Muse" }
         if isXPage(homeURL) { return "X" }
         if isAntigravityPage(homeURL) { return "Antigravity" }
+        if isGitHubPage(homeURL) { return "GitHub" }
         let label = shortSiteLabel(for: homeURL)
         return label.isEmpty ? "网页" : label
     }
@@ -161,6 +177,7 @@ public enum MuseUrlHelper {
         if isMusePage(homeURL) { return "m" }
         if isXPage(homeURL) { return "X" }
         if isAntigravityPage(homeURL) { return "AG" }
+        if isGitHubPage(homeURL) { return "GH" }
         let label = shortSiteLabel(for: homeURL)
         if let first = label.first {
             return String(first).uppercased()

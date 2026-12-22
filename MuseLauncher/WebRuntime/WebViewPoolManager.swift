@@ -20,6 +20,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         public var homeURL: String
         public var currentURL: String
         public var pageTitle: String = ""
+        public var lastTitleUnreadCount: Int = 0
         public var estimatedProgress: Double = 0
         public var isExternalPage: Bool = false
         public var canGoBack: Bool = false
@@ -116,6 +117,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         ucc.removeScriptMessageHandler(forName: "MuseTask")
         ucc.removeScriptMessageHandler(forName: "MusePool")
         ucc.removeScriptMessageHandler(forName: "MuseFuelNative")
+        ucc.removeScriptMessageHandler(forName: "MuseNotify")
         entry.webView.stopLoading()
         entry.webView.navigationDelegate = nil
         entry.webView.uiDelegate = nil
@@ -247,7 +249,10 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
     }
 
     public func syncTaskProbeToAll(enabled: Bool) {
-        let script = TaskProbeHelper.buildSyncScript(enabled: enabled)
+        // Keep TaskProbe running on muse.ai tabs even when Task Board UI is off so
+        // Muse reply completion / approval events always drive the yellow-dot reminder.
+        _ = enabled
+        let script = TaskProbeHelper.buildStartScript()
         for entry in registry.snapshot().values where MuseUrlHelper.isMusePage(entry.currentURL) {
             entry.webView.evaluateJavaScript(script, completionHandler: nil)
         }
@@ -260,6 +265,20 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             forceReinstall: forceReinstall
         ) else { return }
         for entry in registry.snapshot().values where MuseUrlHelper.isAntigravityPage(entry.currentURL) {
+            entry.webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+    }
+
+    public func syncGitHubChineseToAll(enabled: Bool) {
+        guard let script = GitHubChineseHelper.buildInjectScript(enabled: enabled) else { return }
+        for entry in registry.snapshot().values where MuseUrlHelper.isGitHubPage(entry.currentURL) {
+            entry.webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+    }
+
+    public func syncXSwipeBackToAll(enabled: Bool) {
+        guard let script = XSwipeBackHelper.buildInjectScript(enabled: enabled) else { return }
+        for entry in registry.snapshot().values where MuseUrlHelper.isXPage(entry.currentURL) {
             entry.webView.evaluateJavaScript(script, completionHandler: nil)
         }
     }
@@ -279,9 +298,8 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
                 }
             }
 
-            if appState.store.taskBoardEnabled {
-                webView.evaluateJavaScript(TaskProbeHelper.buildStartScript(), completionHandler: nil)
-            }
+            // Always start lightweight Muse task probe so reply completions trigger the yellow dot.
+            webView.evaluateJavaScript(TaskProbeHelper.buildStartScript(), completionHandler: nil)
 
             if let pool = appState.activeMergedPool, pool.memberAccountIds.contains(accountId) {
                 let early = MergedPoolBridgeHelper.buildEarlyNetworkSpyScript()
@@ -295,6 +313,23 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
                 keepEnglishLabels: appState.antigravityKeepEnglishLabels
             ) {
                 webView.evaluateJavaScript(script, completionHandler: nil)
+            }
+            if let probe = NotificationProbeHelper.buildDomBadgeProbeScript(for: currentUrl) {
+                webView.evaluateJavaScript(probe, completionHandler: nil)
+            }
+        } else if MuseUrlHelper.isGitHubPage(currentUrl) {
+            if let script = GitHubChineseHelper.buildInjectScript(enabled: appState.githubHansEnabled) {
+                webView.evaluateJavaScript(script, completionHandler: nil)
+            }
+            if let probe = NotificationProbeHelper.buildDomBadgeProbeScript(for: currentUrl) {
+                webView.evaluateJavaScript(probe, completionHandler: nil)
+            }
+        } else if MuseUrlHelper.isXPage(currentUrl) {
+            if let script = XSwipeBackHelper.buildInjectScript(enabled: appState.xSwipeBackEnabled) {
+                webView.evaluateJavaScript(script, completionHandler: nil)
+            }
+            if let probe = NotificationProbeHelper.buildDomBadgeProbeScript(for: currentUrl) {
+                webView.evaluateJavaScript(probe, completionHandler: nil)
             }
         }
     }
@@ -322,6 +357,12 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
                     let domain = c.domain.lowercased()
                     let isGoogleDomain = domain.contains("google.com")
                     return isGoogleDomain && authNames.contains(c.name) && !c.value.isEmpty
+                }
+            } else if MuseUrlHelper.isGitHubPage(homeURL) {
+                logged = cookies.contains { c in
+                    guard c.domain.lowercased().contains("github.com") else { return false }
+                    return (c.name == "logged_in" && c.value.lowercased() == "yes")
+                        || (c.name == "user_session" && !c.value.isEmpty)
                 }
             } else if let canonical = MuseUrlHelper.canonicalSiteDomain(for: homeURL)?.lowercased() {
                 logged = cookies.contains { c in
@@ -410,6 +451,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseTask"), name: "MuseTask")
         ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MusePool"), name: "MusePool")
         ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseFuelNative"), name: "MuseFuelNative")
+        ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseNotify"), name: "MuseNotify")
         cfg.userContentController = ucc
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
@@ -460,6 +502,16 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
                        keepEnglishLabels: appState.antigravityKeepEnglishLabels
                    ) {
                     view.evaluateJavaScript(script, completionHandler: nil)
+                } else if MuseUrlHelper.isGitHubPage(urlStr),
+                          let appState = self.appState,
+                          appState.githubHansEnabled,
+                          let script = GitHubChineseHelper.buildInjectScript(enabled: true) {
+                    view.evaluateJavaScript(script, completionHandler: nil)
+                } else if MuseUrlHelper.isXPage(urlStr),
+                          let appState = self.appState,
+                          appState.xSwipeBackEnabled,
+                          let script = XSwipeBackHelper.buildInjectScript(enabled: true) {
+                    view.evaluateJavaScript(script, completionHandler: nil)
                 }
             }
         }
@@ -468,7 +520,15 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             let accId = Int64(view.tag)
             let titleStr = view.title ?? ""
             DispatchQueue.main.async {
+                let unread = NotificationProbeHelper.extractTitleUnreadCount(titleStr)
                 if let e = self.registry.peek(accId) {
+                    let isCurrentlyViewed = (accId == self.appState?.currentAccountId
+                        && self.appState?.isBlankStartScreen == false
+                        && self.appState?.isAppLocked == false)
+                    if !isCurrentlyViewed && unread > e.lastTitleUnreadCount {
+                        self.appState?.markAccountNotification(accountId: accId, reason: "title_badge")
+                    }
+                    e.lastTitleUnreadCount = unread
                     e.pageTitle = titleStr
                 }
                 if accId == self.appState?.currentAccountId && self.appState?.isBlankStartScreen == false {
@@ -537,17 +597,25 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             }
 
         case "MuseTask":
-            guard appState.store.taskBoardEnabled,
-                  let json = dict["json"] as? String,
+            guard let json = dict["json"] as? String,
                   let ev = TaskBoardStore.parseEventJSON(json) else { return }
-            let changed = appState.taskBoard.reportEvent(
-                accountId: accountId,
-                type: ev.type,
-                url: ev.url,
-                title: ev.title,
-                summary: ev.summary
-            )
-            if changed { appState.refreshTasks() }
+            if ev.type == "completed" || ev.type == "needs_review" {
+                appState.markAccountNotification(accountId: accountId, reason: "muse_\(ev.type)")
+            }
+            if appState.store.taskBoardEnabled {
+                let changed = appState.taskBoard.reportEvent(
+                    accountId: accountId,
+                    type: ev.type,
+                    url: ev.url,
+                    title: ev.title,
+                    summary: ev.summary
+                )
+                if changed { appState.refreshTasks() }
+            }
+
+        case "MuseNotify":
+            let reason = (dict["reason"] as? String) ?? "web"
+            appState.markAccountNotification(accountId: accountId, reason: reason)
 
         case "MusePool":
             let method = (dict["method"] as? String) ?? ""

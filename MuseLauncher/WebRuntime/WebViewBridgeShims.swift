@@ -124,6 +124,8 @@ public enum WebViewBridgeShims {
               post('MuseFuelNative', { json: String(rawJson||'') });
             }
           };
+
+          \(NotificationProbeHelper.buildWebNotificationHookScript())
         })();
         """
     }

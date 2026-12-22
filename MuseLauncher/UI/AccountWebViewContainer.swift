@@ -38,6 +38,8 @@ public struct AvatarBadgeView: View {
     public let size: CGFloat
     public let palette: ThemePalette
     public var showLoginDot: Bool = true
+    public var hasNotification: Bool = false
+    @State private var pulse: Bool = false
 
     public var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -64,11 +66,27 @@ public struct AvatarBadgeView: View {
             )
 
             if showLoginDot {
+                let dotColor = hasNotification ? palette.yellow : (account.logged ? palette.green : palette.dotOff)
+                let dotSize = max(8, size * 0.24)
                 Circle()
-                    .fill(account.logged ? palette.green : palette.dotOff)
-                    .frame(width: max(8, size * 0.24), height: max(8, size * 0.24))
+                    .fill(dotColor)
+                    .frame(width: dotSize, height: dotSize)
                     .overlay(Circle().stroke(palette.railBg, lineWidth: 1.5))
+                    .scaleEffect(hasNotification && pulse ? 1.12 : (hasNotification ? 0.92 : 1.0))
+                    .opacity(hasNotification && pulse ? 0.55 : 1.0)
+                    .animation(
+                        hasNotification
+                            ? .easeInOut(duration: 0.95).repeatForever(autoreverses: true)
+                            : .default,
+                        value: pulse
+                    )
                     .offset(x: 2, y: 2)
+                    .onAppear {
+                        pulse = hasNotification
+                    }
+                    .onChange(of: hasNotification) { _, active in
+                        pulse = active
+                    }
             }
         }
         .frame(width: size, height: size)

@@ -29,6 +29,7 @@ public struct ThemePalette {
     public let iconSearch: Color
     public let blue: Color
     public let green: Color
+    public let yellow: Color
     public let line: Color
     public let rowPressed: Color
     public let rowActive: Color
@@ -56,6 +57,7 @@ public struct ThemePalette {
         iconSearch: Color(hex: 0x8A919E),
         blue: Color(hex: 0x2F7CF6),
         green: Color(hex: 0x28B44D),
+        yellow: Color(hex: 0xF5B800),
         line: Color(hex: 0xDCE1E8),
         rowPressed: Color(hex: 0xE5E9F0),
         rowActive: Color(hex: 0xE3EEFF),
@@ -84,6 +86,7 @@ public struct ThemePalette {
         iconSearch: Color(hex: 0x6F7680),
         blue: Color(hex: 0x3D7FFF),
         green: Color(hex: 0x34C759),
+        yellow: Color(hex: 0xFFD000),
         line: Color(hex: 0x23262D),
         rowPressed: Color(hex: 0x191C22),
         rowActive: Color(hex: 0x1B2740),

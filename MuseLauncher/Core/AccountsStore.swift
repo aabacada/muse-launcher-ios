@@ -87,6 +87,8 @@ public final class AccountsStore {
     private static let keyAntigravityHansEnabled = "settings.antigravity_hans_enabled"
     private static let keyAntigravityKeepEnglishLabels = "settings.antigravity_keep_english_labels"
     private static let keyBlockWebRTC = "settings.block_webrtc"
+    private static let keyGithubHansEnabled = "settings.github_hans_enabled"
+    private static let keyXSwipeBackEnabled = "settings.x_swipe_back_enabled"
 
     private let kv: KeyValueStore
     private let useKeychain: Bool
@@ -454,6 +456,16 @@ public final class AccountsStore {
     public var blockWebRTC: Bool {
         get { kv.bool(forKey: Self.keyBlockWebRTC) ?? true }
         set { kv.set(newValue, forKey: Self.keyBlockWebRTC) }
+    }
+
+    public var githubHansEnabled: Bool {
+        get { kv.bool(forKey: Self.keyGithubHansEnabled) ?? true }
+        set { kv.set(newValue, forKey: Self.keyGithubHansEnabled) }
+    }
+
+    public var xSwipeBackEnabled: Bool {
+        get { kv.bool(forKey: Self.keyXSwipeBackEnabled) ?? true }
+        set { kv.set(newValue, forKey: Self.keyXSwipeBackEnabled) }
     }
 
     public static func appSupportDirectory() -> URL {

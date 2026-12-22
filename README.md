@@ -2,6 +2,12 @@
 
 基于 **iOS 17.0+** 原生 **Swift / SwiftUI + WKWebView** 开发的多账号/多站点隔离浏览器（原 Muse Launcher iOS 版，继承底层数据容器与代理能力，覆盖安装无损保留旧账号与登录态）。
 
+## v1.3.3 新增特性
+
+- **`github.com` 轻量高频汉化（参考 [`setube/github-chinese`](https://github.com/setube/github-chinese)）**：内置轻量中文词表（严格避开代码区、README 正文、用户名、仓库名、文件路径与分支/提交哈希），支持 `<relative-time>` 时间中文化、顶部地址栏一键「中 / EN」无损切换、全局设置开关及新建账号 **GitHub** 快捷预设。
+- **`x.com` 屏幕中间右滑返回**：在 `x.com` 任意存在左上角返回键的子页面（帖子详情、个人主页、搜索结果等）支持屏幕中间从左往右划动返回，左侧弹出半透明返回箭头小胶囊；自动避开多指缩放、纵向滚动、横向滚动容器、图片轮播、输入框与文本选中。
+- **左侧导航栏黄点呼吸通知提醒**：后台存活账号收到新回复或通知时（覆盖 **Muse 回复完成/需审批** 无需开启任务面板自动生效、网页 `Notification` API、标题未读数以及 X / GitHub / Antigravity 未读信号），左侧导航栏对应头像右下角绿点变为轻微呼吸的暖黄色圆点，切入该账号查看后自动恢复绿点。
+
 ## v1.3.2 新增特性
 
 - **修复 `antigravity.google.com` 图标字体误译并补全反馈弹窗汉化**：运行时向汉化引擎注入图标字体守卫（识别 Material Symbols / Google Symbols / `getComputedStyle.fontFamily`），彻底解决顶部 `feedback` 变「反」、弹窗 `info` 变「说」的问题；同时补全网页版「发送反馈」弹窗中文词条。

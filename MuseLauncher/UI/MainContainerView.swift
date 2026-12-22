@@ -301,7 +301,12 @@ public struct MainContainerView: View {
                                     .fill(active ? p.blue : .clear)
                                     .frame(width: 3, height: 22)
                                 Spacer(minLength: 2)
-                                AvatarBadgeView(account: acct, size: 36, palette: p)
+                                AvatarBadgeView(
+                                    account: acct,
+                                    size: 36,
+                                    palette: p,
+                                    hasNotification: state.hasUnreadNotification(accountId: acct.id)
+                                )
                                 Spacer(minLength: 2)
                             }
                         }
@@ -479,6 +484,7 @@ public struct MainContainerView: View {
     private func addressControlBar(palette p: ThemePalette) -> some View {
         let zh = Strings.isZh(state.languagePref)
         let isAntigravity = MuseUrlHelper.isAntigravityPage(state.currentURL)
+        let isGitHub = MuseUrlHelper.isGitHubPage(state.currentURL)
         let isBookmarked = state.isCurrentURLBookmarked()
 
         return HStack(spacing: 4) {
@@ -570,6 +576,19 @@ public struct MainContainerView: View {
                         .frame(height: 26)
                         .background(
                             Capsule().fill(state.antigravityHansEnabled ? p.blue : p.btnGray)
+                        )
+                }
+            } else if isGitHub {
+                Button {
+                    state.setGithubHansEnabled(!state.githubHansEnabled)
+                } label: {
+                    Text(state.githubHansEnabled ? "中" : "EN")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(state.githubHansEnabled ? .white : p.textPrimary)
+                        .padding(.horizontal, 7)
+                        .frame(height: 26)
+                        .background(
+                            Capsule().fill(state.githubHansEnabled ? p.blue : p.btnGray)
                         )
                 }
             }

@@ -7,7 +7,7 @@ public struct AddAccountSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     private enum SelectionKind: String, Hashable {
-        case muse, x, antigravity, custom
+        case muse, x, antigravity, github, custom
     }
 
     @State private var selection: SelectionKind = .muse
@@ -34,6 +34,7 @@ public struct AddAccountSheetView: View {
                             presetChip(kind: .muse, label: "Muse", icon: "sparkles")
                             presetChip(kind: .x, label: "X", icon: "at")
                             presetChip(kind: .antigravity, label: "Antigravity", icon: "paperplane.fill")
+                            presetChip(kind: .github, label: "GitHub", icon: "chevron.left.forwardslash.chevron.right")
                             presetChip(kind: .custom, label: zh ? "自定义网址" : "Custom URL", icon: "globe")
                         }
                         .padding(.vertical, 2)
@@ -69,6 +70,15 @@ public struct AddAccountSheetView: View {
                                 .font(.caption)
                                 .foregroundColor(.blue)
                             Text(zh ? "将自动应用 Antigravity-Hans 简体中文汉化（可在设置或地址栏切换）" : "Antigravity-Hans Chinese translation applies automatically (toggle in settings or address bar).")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                    } else if selection == .github {
+                        HStack(spacing: 6) {
+                            Image(systemName: "character.book.closed")
+                                .font(.caption)
+                                .foregroundColor(.blue)
+                            Text(zh ? "将自动应用 GitHub 轻量简体中文汉化（避开代码区与 README，可在地址栏切换）" : "Lightweight GitHub Chinese translation applies automatically (skips code and README; toggle in address bar).")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
                         }
@@ -169,6 +179,7 @@ public struct AddAccountSheetView: View {
         case .muse: return MuseUrlHelper.startURL
         case .x: return MuseUrlHelper.xURL
         case .antigravity: return MuseUrlHelper.antigravityURL
+        case .github: return MuseUrlHelper.githubURL
         case .custom: return urlText
         }
     }

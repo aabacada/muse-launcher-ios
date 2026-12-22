@@ -56,6 +56,9 @@ public final class AppState: ObservableObject {
     @Published public var startupAccountId: Int64 = 0
     @Published public var antigravityHansEnabled: Bool = true
     @Published public var antigravityKeepEnglishLabels: Bool = false
+    @Published public var githubHansEnabled: Bool = true
+    @Published public var xSwipeBackEnabled: Bool = true
+    @Published public var notifiedAccountIds: Set<Int64> = []
 
     @Published public var tasks: [TaskBoardStore.TaskBrief] = []
     @Published public var subscriptionList: [ProxySubscription] = []
@@ -124,6 +127,8 @@ public final class AppState: ObservableObject {
         self.startupAccountId = store.startupAccountId
         self.antigravityHansEnabled = store.antigravityHansEnabled
         self.antigravityKeepEnglishLabels = store.antigravityKeepEnglishLabels
+        self.githubHansEnabled = store.githubHansEnabled
+        self.xSwipeBackEnabled = store.xSwipeBackEnabled
         self.pools = mergedPools.pools
         self.subscriptionList = subscriptions.subscriptions
         self.installedPlugins = pluginManager.listInstalled()
@@ -183,6 +188,7 @@ public final class AppState: ObservableObject {
         guard accounts.contains(where: { $0.id == id }) else { return }
         isBlankStartScreen = false
         currentAccountId = id
+        notifiedAccountIds.remove(id)
         store.setCurrentId(id)
         if let pool = activeMergedPool, pool.memberAccountIds.contains(id) {
             mergedPools.setActiveMember(poolId: pool.id, accountId: id)
@@ -267,6 +273,7 @@ public final class AppState: ObservableObject {
 
     public func deleteAccount(id: Int64) {
         taskBoard.removeTasks(forAccountId: id)
+        notifiedAccountIds.remove(id)
         mergedPools.removeDeletedAccount(id)
         AvatarStore.shared.delete(for: id)
         store.deleteAccount(id: id)
@@ -366,6 +373,34 @@ public final class AppState: ObservableObject {
             enabled: antigravityHansEnabled,
             keepEnglishLabels: keep
         )
+    }
+
+    public func setGithubHansEnabled(_ enabled: Bool) {
+        githubHansEnabled = enabled
+        store.githubHansEnabled = enabled
+        webViewPool.syncGitHubChineseToAll(enabled: enabled)
+    }
+
+    public func setXSwipeBackEnabled(_ enabled: Bool) {
+        xSwipeBackEnabled = enabled
+        store.xSwipeBackEnabled = enabled
+        webViewPool.syncXSwipeBackToAll(enabled: enabled)
+    }
+
+    public func markAccountNotification(accountId: Int64, reason: String) {
+        _ = reason
+        guard accounts.contains(where: { $0.id == accountId }) else { return }
+        let isCurrentlyViewed = (accountId == currentAccountId && !isBlankStartScreen && !isAppLocked)
+        guard !isCurrentlyViewed else { return }
+        notifiedAccountIds.insert(accountId)
+    }
+
+    public func clearAccountNotification(accountId: Int64) {
+        notifiedAccountIds.remove(accountId)
+    }
+
+    public func hasUnreadNotification(accountId: Int64) -> Bool {
+        notifiedAccountIds.contains(accountId)
     }
 
     public func updateAntigravityHansDictionary() async -> Result<String, Error> {
@@ -488,6 +523,9 @@ public final class AppState: ObservableObject {
     public func unlockApp(with password: String) -> Bool {
         if appLock.verify(password) {
             isAppLocked = false
+            if !isBlankStartScreen {
+                notifiedAccountIds.remove(currentAccountId)
+            }
             return true
         }
         return false

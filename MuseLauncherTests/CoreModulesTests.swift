@@ -426,4 +426,49 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertFalse(lockReloaded.isEnabled)
         XCTAssertEqual(lockReloaded.passwordHint, "")
     }
+
+    func testGitHubChineseXSwipeBackAndNotificationDot() {
+        // GitHub URL classification & preset
+        XCTAssertTrue(MuseUrlHelper.isGitHubPage("https://github.com/setube/github-chinese"))
+        XCTAssertTrue(MuseUrlHelper.isGitHubPage("https://gist.github.com/"))
+        XCTAssertFalse(MuseUrlHelper.isGitHubPage("https://raw.githubusercontent.com/a/b/main/c"))
+        XCTAssertEqual(MuseUrlHelper.shortSiteLabel(for: "https://github.com/foo/bar"), "github.com")
+        XCTAssertEqual(MuseUrlHelper.defaultAvatar(for: "https://github.com/"), "GH")
+        XCTAssertEqual(MuseUrlHelper.defaultNamePrefix(for: "https://github.com/"), "GitHub")
+        XCTAssertTrue(MuseUrlHelper.isSameSite("https://github.com/a/b", as: "https://github.com/"))
+        XCTAssertTrue(MuseUrlHelper.SitePreset.presets.contains(where: { $0.id == "github" }))
+
+        // Store settings defaults & persistence
+        let kv = InMemoryKeyValueStore()
+        let store = AccountsStore(store: kv, useKeychain: false)
+        XCTAssertTrue(store.githubHansEnabled)
+        XCTAssertTrue(store.xSwipeBackEnabled)
+        store.githubHansEnabled = false
+        store.xSwipeBackEnabled = false
+        let reloaded = AccountsStore(store: kv, useKeychain: false)
+        XCTAssertFalse(reloaded.githubHansEnabled)
+        XCTAssertFalse(reloaded.xSwipeBackEnabled)
+
+        // Helpers sync scripts
+        XCTAssertTrue(GitHubChineseHelper.buildSyncScript(enabled: true).contains("__webmultiGitHubSetLang"))
+        XCTAssertTrue(GitHubChineseHelper.buildSyncScript(enabled: false).contains("'en'"))
+        XCTAssertTrue(XSwipeBackHelper.buildSyncScript(enabled: true).contains("__webmultiXSwipeBackEnabled = true"))
+        XCTAssertTrue(XSwipeBackHelper.buildSyncScript(enabled: false).contains("__webmultiXSwipeBackEnabled = false"))
+
+        // Notification title unread counter & site DOM probe selection
+        XCTAssertEqual(NotificationProbeHelper.extractTitleUnreadCount("(3) Home / X"), 3)
+        XCTAssertEqual(NotificationProbeHelper.extractTitleUnreadCount("[2] Notifications"), 2)
+        XCTAssertEqual(NotificationProbeHelper.extractTitleUnreadCount("（1）新消息"), 1)
+        XCTAssertEqual(NotificationProbeHelper.extractTitleUnreadCount("• Muse"), 1)
+        XCTAssertEqual(NotificationProbeHelper.extractTitleUnreadCount("GitHub"), 0)
+        XCTAssertNotNil(NotificationProbeHelper.buildDomBadgeProbeScript(for: "https://x.com/home"))
+        XCTAssertNotNil(NotificationProbeHelper.buildDomBadgeProbeScript(for: "https://github.com/"))
+        XCTAssertNotNil(NotificationProbeHelper.buildDomBadgeProbeScript(for: "https://antigravity.google.com/"))
+        XCTAssertNil(NotificationProbeHelper.buildDomBadgeProbeScript(for: "https://muse.ai/"))
+
+        // Bridge shim includes MuseNotify & Notification hook
+        let shim = WebViewBridgeShims.accountBridgeShimScript(navigatorLanguage: "zh-CN")
+        XCTAssertTrue(shim.contains("MuseNotify"))
+        XCTAssertTrue(shim.contains("WrappedNotification"))
+    }
 }
