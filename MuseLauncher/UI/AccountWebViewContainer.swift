@@ -1,5 +1,44 @@
+import ObjectiveC
 import SwiftUI
 import WebKit
+
+private enum WebViewKeyboardHelper {
+    private static let nilAccessoryBlock: @convention(block) (AnyObject) -> AnyObject? = { _ in nil }
+
+    static func configure(_ webView: WKWebView) {
+        if webView.scrollView.contentInsetAdjustmentBehavior != .never {
+            webView.scrollView.contentInsetAdjustmentBehavior = .never
+        }
+        hideInputAccessoryBar(in: webView)
+    }
+
+    private static func hideInputAccessoryBar(in webView: WKWebView) {
+        guard let target = webView.scrollView.subviews.first(where: {
+            String(describing: type(of: $0)).hasPrefix("WKContent")
+        }) else { return }
+
+        let currentClass: AnyClass = type(of: target)
+        let currentName = NSStringFromClass(currentClass)
+        let suffix = "_NoInputAccessory"
+        if currentName.hasSuffix(suffix) { return }
+
+        let subclassName = currentName + suffix
+        let subclass: AnyClass
+        if let existing = NSClassFromString(subclassName) {
+            subclass = existing
+        } else {
+            guard let created = objc_allocateClassPair(currentClass, subclassName, 0) else { return }
+            let selector = #selector(getter: UIResponder.inputAccessoryView)
+            if let method = class_getInstanceMethod(UIView.self, selector) {
+                let imp = imp_implementationWithBlock(nilAccessoryBlock)
+                class_addMethod(created, selector, imp, method_getTypeEncoding(method))
+            }
+            objc_registerClassPair(created)
+            subclass = created
+        }
+        object_setClass(target, subclass)
+    }
+}
 
 /// Thin UIViewRepresentable wrapper hosting the pooled `WKWebView` for the active account.
 public struct AccountWebViewContainer: UIViewRepresentable {
@@ -16,12 +55,15 @@ public struct AccountWebViewContainer: UIViewRepresentable {
         if uiView.subviews.first !== webView {
             uiView.subviews.forEach { $0.removeFromSuperview() }
             attach(webView, to: uiView)
+        } else {
+            WebViewKeyboardHelper.configure(webView)
         }
     }
 
     private func attach(_ wv: WKWebView, to host: UIView) {
         wv.removeFromSuperview()
         wv.translatesAutoresizingMaskIntoConstraints = false
+        WebViewKeyboardHelper.configure(wv)
         host.addSubview(wv)
         NSLayoutConstraint.activate([
             wv.topAnchor.constraint(equalTo: host.topAnchor),

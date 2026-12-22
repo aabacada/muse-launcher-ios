@@ -45,7 +45,7 @@ public struct MainContainerView: View {
                         } else if let acct = state.currentAccount {
                             let wv = state.webViewPool.webView(for: acct)
                             AccountWebViewContainer(webView: wv)
-                                .ignoresSafeArea(edges: .bottom)
+                                .ignoresSafeArea(.container, edges: .bottom)
                         } else {
                             p.chatBg
                         }

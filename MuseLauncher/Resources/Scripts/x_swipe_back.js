@@ -140,35 +140,64 @@
       const style = window.getComputedStyle(el);
       if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') return false;
       const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0 && r.top >= -4 && r.top < 140 && r.left >= -4 && r.left < 140;
+      return r.width > 0 && r.height > 0 && r.top >= -4 && r.top < 160 && r.left >= -4 && r.left < 160;
     } catch (_) {
       return false;
     }
   }
 
-  function findBackButton() {
-    const selectors = [
-      'button[data-testid="app-bar-back"]',
-      '[data-testid="TopNavBar"] button[aria-label="Back"]',
-      '[data-testid="TopNavBar"] button[aria-label="返回"]',
-      'header button[aria-label="Back"]',
-      'header button[aria-label="返回"]',
-      '[role="button"][aria-label="Back"]',
-      '[role="button"][aria-label="返回"]'
-    ];
-    for (let i = 0; i < selectors.length; i++) {
-      const list = document.querySelectorAll(selectors[i]);
+  function isElementAttached(el) {
+    if (!el || !el.isConnected) return false;
+    try {
+      const style = window.getComputedStyle(el);
+      return style.visibility !== 'hidden' && style.display !== 'none';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  const BACK_SELECTORS = [
+    'button[data-testid="app-bar-back"]',
+    '[data-testid="app-bar-close"]',
+    '[data-testid="TopNavBar"] button[aria-label="Back"]',
+    '[data-testid="TopNavBar"] button[aria-label="返回"]',
+    'header button[aria-label="Back"]',
+    'header button[aria-label="返回"]',
+    '[role="dialog"] button[aria-label="Back"]',
+    '[role="dialog"] button[aria-label="返回"]',
+    '[role="dialog"] button[aria-label="Close"]',
+    '[role="dialog"] button[aria-label="关闭"]',
+    '[role="button"][aria-label="Back"]',
+    '[role="button"][aria-label="返回"]',
+    '[role="button"][aria-label="Close"]',
+    '[role="button"][aria-label="关闭"]'
+  ];
+
+  function findBackButton(allowOffscreen) {
+    for (let i = 0; i < BACK_SELECTORS.length; i++) {
+      const list = document.querySelectorAll(BACK_SELECTORS[i]);
       for (let j = 0; j < list.length; j++) {
-        if (isVisibleTopLeft(list[j])) return list[j];
+        const el = list[j];
+        if (isVisibleTopLeft(el)) return el;
+        if (allowOffscreen && isElementAttached(el)) return el;
       }
     }
     return null;
   }
 
+  function canGoBackFallback() {
+    if (!window.history || window.history.length <= 1) return false;
+    const p = (window.location && window.location.pathname) ? window.location.pathname : '/';
+    if (p === '/' || p === '/home' || p === '/explore' || p === '/notifications' || p === '/messages') {
+      return false;
+    }
+    return true;
+  }
+
   function isInteractiveTarget(target) {
     if (!target || target.nodeType !== 1) return false;
     try {
-      if (target.closest('input, textarea, select, [contenteditable="true"], [role="slider"], input[type="range"], video')) {
+      if (target.closest('input, textarea, select, [contenteditable="true"], [role="slider"], input[type="range"]')) {
         return true;
       }
       if (window.getSelection && String(window.getSelection()).trim().length > 0) {
@@ -200,7 +229,7 @@
     backBtn = null;
   }
 
-  document.addEventListener('touchstart', (e) => {
+  window.addEventListener('touchstart', (e) => {
     resetState();
     if (!window.__webmultiXSwipeBackEnabled) return;
     if (!e.touches || e.touches.length !== 1) return;
@@ -208,8 +237,8 @@
     if (t.clientX < EDGE_GUARD_PX) return;
     if (isInteractiveTarget(e.target)) return;
 
-    const btn = findBackButton();
-    if (!btn) return;
+    const btn = findBackButton(true);
+    if (!btn && !canGoBackFallback()) return;
 
     active = true;
     backBtn = btn;
@@ -217,9 +246,9 @@
     startY = t.clientY;
     lastX = t.clientX;
     startTime = Date.now();
-  }, { passive: true });
+  }, { passive: true, capture: true });
 
-  document.addEventListener('touchmove', (e) => {
+  window.addEventListener('touchmove', (e) => {
     if (!active || rejected) return;
     if (!e.touches || e.touches.length !== 1) {
       rejected = true;
@@ -249,9 +278,9 @@
     const velocity = dx / elapsed;
     const ready = dx >= TRIGGER_PX || (dx >= FLICK_MIN_PX && velocity > FLICK_VELOCITY);
     updatePill(dx, ready);
-  }, { passive: true });
+  }, { passive: true, capture: true });
 
-  document.addEventListener('touchend', () => {
+  window.addEventListener('touchend', () => {
     if (!active) return;
     const dx = lastX - startX;
     const elapsed = Math.max(1, Date.now() - startTime);
@@ -262,7 +291,7 @@
 
     if (shouldTrigger) {
       hidePill(true);
-      const liveBtn = (btn && isVisibleTopLeft(btn)) ? btn : findBackButton();
+      const liveBtn = (btn && isElementAttached(btn)) ? btn : findBackButton(true);
       if (liveBtn && typeof liveBtn.click === 'function') {
         liveBtn.click();
       } else if (window.history && window.history.length > 1) {
@@ -271,10 +300,10 @@
     } else {
       hidePill(true);
     }
-  }, { passive: true });
+  }, { passive: true, capture: true });
 
-  document.addEventListener('touchcancel', () => {
+  window.addEventListener('touchcancel', () => {
     resetState();
     hidePill(true);
-  }, { passive: true });
+  }, { passive: true, capture: true });
 })();
