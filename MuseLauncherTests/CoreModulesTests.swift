@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import MuseLauncher
 
@@ -470,5 +471,31 @@ final class CoreModulesTests: XCTestCase {
         let shim = WebViewBridgeShims.accountBridgeShimScript(navigatorLanguage: "zh-CN")
         XCTAssertTrue(shim.contains("MuseNotify"))
         XCTAssertTrue(shim.contains("WrappedNotification"))
+    }
+
+    func testWebViewKeyboardGuardClampsFixedViewportOnly() {
+        let fixedWebView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        WebViewKeyboardHelper.configure(fixedWebView)
+
+        XCTAssertEqual(fixedWebView.scrollView.contentInsetAdjustmentBehavior, .never)
+        XCTAssertTrue(NSStringFromClass(type(of: fixedWebView.scrollView)).hasSuffix("_KeyboardGuard"))
+
+        fixedWebView.scrollView.contentSize = CGSize(width: 390, height: 800)
+        fixedWebView.scrollView.setContentOffset(CGPoint(x: 0, y: 300), animated: false)
+        XCTAssertEqual(fixedWebView.scrollView.contentOffset.y, 0)
+
+        fixedWebView.scrollView.setContentOffset(CGPoint(x: 0, y: 240), animated: true)
+        XCTAssertEqual(fixedWebView.scrollView.contentOffset.y, 0)
+
+        WebViewKeyboardHelper.lockTransition(for: fixedWebView.scrollView, duration: 0.5)
+        fixedWebView.frame = CGRect(x: 0, y: 0, width: 390, height: 464)
+        fixedWebView.scrollView.setContentOffset(CGPoint(x: 0, y: 250), animated: false)
+        XCTAssertEqual(fixedWebView.scrollView.contentOffset.y, 0)
+
+        let scrollableWebView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        WebViewKeyboardHelper.configure(scrollableWebView)
+        scrollableWebView.scrollView.contentSize = CGSize(width: 390, height: 2400)
+        scrollableWebView.scrollView.setContentOffset(CGPoint(x: 0, y: 300), animated: false)
+        XCTAssertEqual(scrollableWebView.scrollView.contentOffset.y, 300)
     }
 }
