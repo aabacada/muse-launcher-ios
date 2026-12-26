@@ -22,6 +22,9 @@ public struct GlobalSettingsView: View {
     @State private var updatingHansDict = false
     @State private var hansVersionLabel = AntigravityHansHelper.currentVersionLabel()
     @State private var hansHasCache = AntigravityHansHelper.hasCachedUpdate()
+    @State private var updatingGhDict = false
+    @State private var ghDictVersionLabel = GitHubChineseHelper.currentVersionLabel()
+    @State private var ghDictHasCache = GitHubChineseHelper.hasCachedUpdate()
     @State private var passwordSheetMode: AppPasswordConfigSheet.Mode?
     @State private var reconnectingProxy = false
 
@@ -123,13 +126,51 @@ public struct GlobalSettingsView: View {
                 Section(
                     header: Text(zh ? "网页汉化与浏览增强" : "Web Translation & Gestures"),
                     footer: Text(zh
-                        ? "Antigravity 汉化基于 yuexps/Antigravity-Hans；GitHub 轻量汉化参考 setube/github-chinese（均避开代码与正文）。后台账号收到新回复或通知时，左侧导航栏头像右下角会切换为轻微呼吸的黄点提醒。"
-                        : "Antigravity translation powered by yuexps/Antigravity-Hans; GitHub lite translation inspired by setube/github-chinese. Unread replies or notifications turn the left-rail avatar dot into a breathing yellow indicator.")
+                        ? "地址栏右侧「⋮」菜单提供全站通用的复制网址与微软翻译（参考 OnlyTranslate）；Antigravity 汉化基于 yuexps/Antigravity-Hans；GitHub 完整汉化基于 setube/github-chinese（均避开代码与正文）。"
+                        : "The address bar ⋮ menu provides universal Copy URL and Microsoft Page Translate (inspired by OnlyTranslate). Antigravity uses yuexps/Antigravity-Hans; GitHub uses setube/github-chinese.")
                 ) {
-                    Toggle(zh ? "自动汉化 github.com（轻量词表）" : "Translate github.com (Lite)", isOn: Binding(
+                    Toggle(zh ? "微软网页翻译使用双语对照模式" : "Bilingual Mode for Web Translation", isOn: Binding(
+                        get: { state.pageTranslateBilingual },
+                        set: { state.setPageTranslateBilingual($0) }
+                    ))
+
+                    Toggle(zh ? "自动汉化 github.com（完整词库）" : "Translate github.com (Full)", isOn: Binding(
                         get: { state.githubHansEnabled },
                         set: { state.setGithubHansEnabled($0) }
                     ))
+
+                    HStack {
+                        Text(zh ? "GitHub 词库版本" : "GitHub Dictionary Version")
+                        Spacer()
+                        Text("\(ghDictVersionLabel)\(ghDictHasCache ? (zh ? " · 在线缓存" : " · cached") : (zh ? " · 内置" : " · bundled"))")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+
+                    Button {
+                        Task {
+                            updatingGhDict = true
+                            _ = await state.updateGitHubChineseDictionary()
+                            ghDictVersionLabel = GitHubChineseHelper.currentVersionLabel()
+                            ghDictHasCache = GitHubChineseHelper.hasCachedUpdate()
+                            updatingGhDict = false
+                        }
+                    } label: {
+                        HStack {
+                            Label(zh ? "在线更新 GitHub 词库 (GitHub)" : "Update GitHub Dictionary", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            if updatingGhDict { ProgressView() }
+                        }
+                    }
+                    .disabled(updatingGhDict)
+
+                    if ghDictHasCache {
+                        Button(zh ? "恢复内置 GitHub 词库" : "Reset GitHub Dictionary to Bundled", role: .destructive) {
+                            state.resetGitHubChineseDictionary()
+                            ghDictVersionLabel = GitHubChineseHelper.currentVersionLabel()
+                            ghDictHasCache = GitHubChineseHelper.hasCachedUpdate()
+                        }
+                    }
 
                     Toggle(zh ? "x.com 屏幕中间右滑返回" : "X.com Mid-Screen Swipe Back", isOn: Binding(
                         get: { state.xSwipeBackEnabled },
@@ -330,6 +371,8 @@ public struct GlobalSettingsView: View {
                 bgKeepAlive = state.store.backgroundKeepAliveEnabled
                 hansVersionLabel = AntigravityHansHelper.currentVersionLabel()
                 hansHasCache = AntigravityHansHelper.hasCachedUpdate()
+                ghDictVersionLabel = GitHubChineseHelper.currentVersionLabel()
+                ghDictHasCache = GitHubChineseHelper.hasCachedUpdate()
             }
             .sheet(isPresented: $showSubscriptions) {
                 SubscriptionPickerView().environmentObject(state)

@@ -19,6 +19,9 @@ public enum AccountJsonCodec {
             if let tok = a.shortcutToken, !tok.isEmpty {
                 o["shortcut_token"] = tok
             }
+            if let gid = a.groupId?.trimmingCharacters(in: .whitespacesAndNewlines), !gid.isEmpty {
+                o["group_id"] = gid
+            }
             arr.append(o)
         }
         guard let data = try? JSONSerialization.data(withJSONObject: arr, options: [.withoutEscapingSlashes]) else {
@@ -55,6 +58,8 @@ public enum AccountJsonCodec {
                 }
             }
             let homeURL = MuseUrlHelper.normalizeAccountHomeURL(o["home_url"] as? String)
+            let rawGroup = (o["group_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let groupId = (rawGroup?.isEmpty == false) ? rawGroup : nil
             out.append(Account(
                 id: idNum,
                 name: name,
@@ -63,7 +68,8 @@ public enum AccountJsonCodec {
                 shortcutToken: tok,
                 proxy: proxy,
                 tags: tags,
-                homeURL: homeURL
+                homeURL: homeURL,
+                groupId: groupId
             ))
         }
         return out

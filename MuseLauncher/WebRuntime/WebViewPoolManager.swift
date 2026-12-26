@@ -25,6 +25,8 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         public var isExternalPage: Bool = false
         public var canGoBack: Bool = false
         public var canGoForward: Bool = false
+        public var isPageTranslated: Bool = false
+        public var isPageTranslating: Bool = false
 
         init(accountId: Int64, proxySignature: String, webView: WKWebView, dataStore: WKWebsiteDataStore, homeURL: String) {
             self.accountId = accountId
@@ -204,6 +206,8 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             appState.canGoBack = entry.canGoBack
             appState.canGoForward = entry.canGoForward
             appState.pageProgress = entry.webView.estimatedProgress
+            appState.isCurrentPageTranslated = entry.isPageTranslated
+            appState.isCurrentPageTranslating = entry.isPageTranslating
         } else {
             appState.currentURL = home
             appState.currentPageTitle = ""
@@ -211,6 +215,8 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             appState.canGoBack = false
             appState.canGoForward = false
             appState.pageProgress = 0
+            appState.isCurrentPageTranslated = false
+            appState.isCurrentPageTranslating = false
         }
     }
 
@@ -269,9 +275,78 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         }
     }
 
-    public func syncGitHubChineseToAll(enabled: Bool) {
-        guard let script = GitHubChineseHelper.buildInjectScript(enabled: enabled) else { return }
+    public func syncGitHubChineseToAll(enabled: Bool, forceReinstall: Bool = false) {
         for entry in registry.snapshot().values where MuseUrlHelper.isGitHubPage(entry.currentURL) {
+            injectGitHubChinese(into: entry.webView, enabled: enabled, forceReinstall: forceReinstall)
+        }
+    }
+
+    public func injectGitHubChinese(into webView: WKWebView, enabled: Bool, forceReinstall: Bool = false) {
+        if !enabled && !forceReinstall {
+            webView.evaluateJavaScript(GitHubChineseHelper.buildSyncScript(enabled: false), completionHandler: nil)
+            return
+        }
+        if forceReinstall {
+            guard let localeJS = GitHubChineseHelper.loadLocaleScript(),
+                  let engineJS = GitHubChineseHelper.loadEngineScript() else { return }
+            webView.evaluateJavaScript(localeJS) { [weak webView] _, _ in
+                guard let webView else { return }
+                let script = """
+                window.__webmultiGitHubHansTargetLang = '\(enabled ? "zh" : "en")';
+                if (window.__webmultiGitHubHansInstalled === true) {
+                  \(GitHubChineseHelper.buildReinstallSyncScript(enabled: enabled))
+                } else {
+                  \(engineJS)
+                }
+                """
+                webView.evaluateJavaScript(script, completionHandler: nil)
+            }
+            return
+        }
+        // Check if already installed on this document so we avoid re-evaluating ~4.2MB bundle on SPA URL changes.
+        webView.evaluateJavaScript("window.__webmultiGitHubHansInstalled === true") { [weak webView] result, _ in
+            guard let webView else { return }
+            if (result as? Bool) == true {
+                webView.evaluateJavaScript(GitHubChineseHelper.buildSyncScript(enabled: enabled), completionHandler: nil)
+                return
+            }
+            guard let engineJS = GitHubChineseHelper.loadEngineScript() else { return }
+            if let localeJS = GitHubChineseHelper.loadLocaleScript() {
+                webView.evaluateJavaScript(localeJS) { [weak webView] _, _ in
+                    guard let webView else { return }
+                    let script = "window.__webmultiGitHubHansTargetLang = 'zh';\n\(engineJS)"
+                    webView.evaluateJavaScript(script, completionHandler: nil)
+                }
+            } else {
+                let script = "window.__webmultiGitHubHansTargetLang = 'zh';\n\(engineJS)"
+                webView.evaluateJavaScript(script, completionHandler: nil)
+            }
+        }
+    }
+
+    public func togglePageTranslation(accountId: Int64, targetLang: String, bilingual: Bool) {
+        guard let entry = registry.peek(accountId) else { return }
+        if entry.isPageTranslated || entry.isPageTranslating {
+            entry.isPageTranslated = false
+            entry.isPageTranslating = false
+            if accountId == appState?.currentAccountId {
+                appState?.isCurrentPageTranslated = false
+                appState?.isCurrentPageTranslating = false
+            }
+            entry.webView.evaluateJavaScript(MicrosoftPageTranslateHelper.buildRestoreScript(), completionHandler: nil)
+            return
+        }
+        guard let script = MicrosoftPageTranslateHelper.buildStartScript(targetLang: targetLang, bilingual: bilingual) else { return }
+        entry.isPageTranslating = true
+        if accountId == appState?.currentAccountId {
+            appState?.isCurrentPageTranslating = true
+        }
+        entry.webView.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    public func syncPageTranslateBilingualToAll(bilingual: Bool) {
+        let script = MicrosoftPageTranslateHelper.buildUpdateModeScript(bilingual: bilingual)
+        for entry in registry.snapshot().values where entry.isPageTranslated || entry.isPageTranslating {
             entry.webView.evaluateJavaScript(script, completionHandler: nil)
         }
     }
@@ -318,9 +393,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
                 webView.evaluateJavaScript(probe, completionHandler: nil)
             }
         } else if MuseUrlHelper.isGitHubPage(currentUrl) {
-            if let script = GitHubChineseHelper.buildInjectScript(enabled: appState.githubHansEnabled) {
-                webView.evaluateJavaScript(script, completionHandler: nil)
-            }
+            injectGitHubChinese(into: webView, enabled: appState.githubHansEnabled)
             if let probe = NotificationProbeHelper.buildDomBadgeProbeScript(for: currentUrl) {
                 webView.evaluateJavaScript(probe, completionHandler: nil)
             }
@@ -452,6 +525,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MusePool"), name: "MusePool")
         ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseFuelNative"), name: "MuseFuelNative")
         ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseNotify"), name: "MuseNotify")
+        ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseTranslate"), name: "MuseTranslate")
         cfg.userContentController = ucc
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
@@ -504,9 +578,8 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
                     view.evaluateJavaScript(script, completionHandler: nil)
                 } else if MuseUrlHelper.isGitHubPage(urlStr),
                           let appState = self.appState,
-                          appState.githubHansEnabled,
-                          let script = GitHubChineseHelper.buildInjectScript(enabled: true) {
-                    view.evaluateJavaScript(script, completionHandler: nil)
+                          appState.githubHansEnabled {
+                    self.injectGitHubChinese(into: view, enabled: true)
                 } else if MuseUrlHelper.isXPage(urlStr),
                           let appState = self.appState,
                           appState.xSwipeBackEnabled,
@@ -666,6 +739,67 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             if let json = dict["json"] as? String {
                 appState.onFuelEvent?(accountId, json)
             }
+        case "MuseTranslate":
+            handleTranslateMessage(accountId: accountId, dict: dict)
+        default:
+            break
+        }
+    }
+
+    private func handleTranslateMessage(accountId: Int64, dict: [String: Any]) {
+        guard let appState else { return }
+        let method = (dict["method"] as? String) ?? ""
+        switch method {
+        case "status":
+            let active = (dict["active"] as? Bool) ?? false
+            let translating = (dict["translating"] as? Bool) ?? false
+            if let entry = registry.peek(accountId) {
+                entry.isPageTranslated = active
+                entry.isPageTranslating = translating
+            }
+            if accountId == appState.currentAccountId && !appState.isBlankStartScreen {
+                appState.isCurrentPageTranslated = active
+                appState.isCurrentPageTranslating = translating
+            }
+            if let errMsg = dict["error"] as? String, !errMsg.isEmpty {
+                appState.showToast(Strings.t("网页翻译失败：\(errMsg)", "Page translate failed: \(errMsg)", langPref: appState.languagePref))
+            }
+
+        case "translateBatch":
+            guard let requestId = dict["requestId"] as? String,
+                  let texts = dict["texts"] as? [String],
+                  !texts.isEmpty else { return }
+            let targetLang = (dict["targetLang"] as? String) ?? MicrosoftPageTranslateHelper.targetLanguage(for: appState.languagePref)
+            let proxy = appState.store.findById(accountId)?.proxy
+            Task { [weak self] in
+                do {
+                    let translated = try await MicrosoftPageTranslateHelper.translateBatch(
+                        texts: texts,
+                        targetLang: targetLang,
+                        proxy: proxy,
+                        accountId: accountId
+                    )
+                    await MainActor.run {
+                        guard let entry = self?.registry.peek(accountId) else { return }
+                        let js = MicrosoftPageTranslateHelper.buildResolveCallbackScript(
+                            requestId: requestId,
+                            translations: translated,
+                            error: nil
+                        )
+                        entry.webView.evaluateJavaScript(js, completionHandler: nil)
+                    }
+                } catch {
+                    await MainActor.run {
+                        guard let entry = self?.registry.peek(accountId) else { return }
+                        let js = MicrosoftPageTranslateHelper.buildResolveCallbackScript(
+                            requestId: requestId,
+                            translations: nil,
+                            error: error.localizedDescription
+                        )
+                        entry.webView.evaluateJavaScript(js, completionHandler: nil)
+                    }
+                }
+            }
         default:
             break
         }
@@ -677,6 +811,21 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
 }
 
 extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        let accId = Int64(webView.tag)
+        if let entry = registry.peek(accId) {
+            entry.isPageTranslated = false
+            entry.isPageTranslating = false
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let appState = self.appState else { return }
+            if accId == appState.currentAccountId && !appState.isBlankStartScreen {
+                appState.isCurrentPageTranslated = false
+                appState.isCurrentPageTranslating = false
+            }
+        }
+    }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         let accId = Int64(webView.tag)
         injectScripts(into: webView, accountId: accId)

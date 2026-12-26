@@ -288,10 +288,80 @@ public struct MainContainerView: View {
 
             Divider().background(p.line).padding(.horizontal, 8)
 
-            // Scrollable account avatars
+            // Scrollable account groups & avatars
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: 10) {
-                    ForEach(state.accounts) { acct in
+                    ForEach(state.accountGroups) { group in
+                        let members = state.accounts(inGroupId: group.id)
+                        let isExpanded = state.expandedGroupIds.contains(group.id)
+                        let hasActive = state.groupContainsActiveAccount(group.id)
+                        let hasUnread = state.groupHasUnreadNotification(group.id)
+
+                        VStack(spacing: 6) {
+                            Button {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                                    state.toggleGroupExpanded(group.id)
+                                }
+                            } label: {
+                                HStack(spacing: 0) {
+                                    Capsule()
+                                        .fill(!isExpanded && hasActive ? p.blue : .clear)
+                                        .frame(width: 3, height: 22)
+                                    Spacer(minLength: 2)
+                                    RailGroupTileView(
+                                        group: group,
+                                        memberCount: members.count,
+                                        isExpanded: isExpanded,
+                                        hasActive: hasActive,
+                                        hasNotification: !isExpanded && hasUnread,
+                                        palette: p
+                                    )
+                                    Spacer(minLength: 2)
+                                }
+                            }
+                            .accessibilityLabel("\(group.name) (\(members.count))")
+
+                            if isExpanded {
+                                VStack(spacing: 6) {
+                                    ForEach(members) { acct in
+                                        let active = !state.isBlankStartScreen && acct.id == state.currentAccountId && state.activeMergedPoolId == nil
+                                        Button {
+                                            state.exitMergedPool()
+                                            state.switchAccount(id: acct.id)
+                                        } label: {
+                                            HStack(spacing: 0) {
+                                                Capsule()
+                                                    .fill(active ? p.blue : .clear)
+                                                    .frame(width: 3, height: 18)
+                                                Spacer(minLength: 1)
+                                                AvatarBadgeView(
+                                                    account: acct,
+                                                    size: 32,
+                                                    palette: p,
+                                                    hasNotification: state.hasUnreadNotification(accountId: acct.id)
+                                                )
+                                                Spacer(minLength: 1)
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(.vertical, 5)
+                                .frame(maxWidth: .infinity)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .fill(p.cardBg.opacity(0.65))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .stroke(p.line, lineWidth: 0.8)
+                                )
+                                .padding(.horizontal, 4)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
+                        }
+                    }
+
+                    ForEach(state.ungroupedAccounts()) { acct in
                         let active = !state.isBlankStartScreen && acct.id == state.currentAccountId && state.activeMergedPoolId == nil
                         Button {
                             state.exitMergedPool()
@@ -566,33 +636,70 @@ public struct MainContainerView: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(p.inputBg))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(p.line, lineWidth: 1))
 
-            if isAntigravity {
+            Menu {
                 Button {
-                    state.setAntigravityHansEnabled(!state.antigravityHansEnabled)
+                    state.copyCurrentURL()
                 } label: {
-                    Text(state.antigravityHansEnabled ? "中" : "EN")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(state.antigravityHansEnabled ? .white : p.textPrimary)
-                        .padding(.horizontal, 7)
-                        .frame(height: 26)
-                        .background(
-                            Capsule().fill(state.antigravityHansEnabled ? p.blue : p.btnGray)
-                        )
+                    Label(zh ? "复制网址" : "Copy URL", systemImage: "doc.on.doc")
                 }
-            } else if isGitHub {
+
                 Button {
-                    state.setGithubHansEnabled(!state.githubHansEnabled)
+                    state.toggleCurrentPageTranslation()
                 } label: {
-                    Text(state.githubHansEnabled ? "中" : "EN")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(state.githubHansEnabled ? .white : p.textPrimary)
-                        .padding(.horizontal, 7)
-                        .frame(height: 26)
-                        .background(
-                            Capsule().fill(state.githubHansEnabled ? p.blue : p.btnGray)
+                    if state.isCurrentPageTranslating {
+                        Label(zh ? "正在翻译…（点击取消）" : "Translating… (Cancel)", systemImage: "xmark.circle")
+                    } else if state.isCurrentPageTranslated {
+                        Label(zh ? "恢复原文" : "Show Original", systemImage: "arrow.uturn.backward")
+                    } else {
+                        Label(
+                            zh
+                                ? (state.pageTranslateBilingual ? "翻译当前页（双语对照）" : "翻译当前页（微软翻译）")
+                                : (state.pageTranslateBilingual ? "Translate Page (Bilingual)" : "Translate Page (Microsoft)"),
+                            systemImage: "character.bubble"
                         )
+                    }
                 }
+
+                if isGitHub {
+                    Divider()
+                    Button {
+                        state.setGithubHansEnabled(!state.githubHansEnabled)
+                    } label: {
+                        Label(
+                            zh ? "GitHub 界面汉化" : "GitHub Chinese UI",
+                            systemImage: state.githubHansEnabled ? "checkmark.circle.fill" : "circle"
+                        )
+                    }
+                } else if isAntigravity {
+                    Divider()
+                    Button {
+                        state.setAntigravityHansEnabled(!state.antigravityHansEnabled)
+                    } label: {
+                        Label(
+                            zh ? "Antigravity 界面汉化" : "Antigravity Chinese UI",
+                            systemImage: state.antigravityHansEnabled ? "checkmark.circle.fill" : "circle"
+                        )
+                    }
+                }
+            } label: {
+                Group {
+                    if state.isCurrentPageTranslating {
+                        ProgressView()
+                            .scaleEffect(0.65)
+                    } else {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 14, weight: .bold))
+                            .rotationEffect(.degrees(90))
+                            .foregroundColor(state.isCurrentPageTranslated ? p.blue : p.iconPrimary)
+                    }
+                }
+                .frame(width: 26, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(state.isCurrentPageTranslated ? p.rowActive : .clear)
+                )
             }
+            .accessibilityLabel(zh ? "更多操作" : "More Actions")
 
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) {
@@ -784,5 +891,63 @@ public struct MainContainerView: View {
         .background(RoundedRectangle(cornerRadius: 12).fill(p.cardBg))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(p.line, lineWidth: 1))
         .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+    }
+}
+
+private struct RailGroupTileView: View {
+    let group: AccountGroup
+    let memberCount: Int
+    let isExpanded: Bool
+    let hasActive: Bool
+    let hasNotification: Bool
+    let palette: ThemePalette
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isExpanded || hasActive ? palette.rowActive : palette.cardBg)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(isExpanded || hasActive ? palette.blue.opacity(0.55) : palette.line, lineWidth: 1)
+                )
+
+            VStack(spacing: 1) {
+                Text(group.displayBadge)
+                    .font(.system(size: group.displayBadge.count >= 2 ? 11 : 13, weight: .bold))
+                    .foregroundColor(isExpanded || hasActive ? palette.blue : palette.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundColor(isExpanded || hasActive ? palette.blue : palette.textDim)
+            }
+            .padding(.horizontal, 2)
+        }
+        .frame(width: 36, height: 36)
+        .overlay(alignment: .topTrailing) {
+            if memberCount > 0 {
+                Text("\(memberCount)")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 3.5)
+                    .frame(minWidth: 13, minHeight: 13)
+                    .background(Capsule().fill(palette.blue.opacity(0.9)))
+                    .offset(x: 4, y: -4)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if hasNotification {
+                Circle()
+                    .fill(palette.yellow)
+                    .frame(width: 9, height: 9)
+                    .overlay(Circle().stroke(palette.railBg, lineWidth: 1.5))
+                    .scaleEffect(pulse ? 1.15 : 0.9)
+                    .opacity(pulse ? 0.55 : 1.0)
+                    .animation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true), value: pulse)
+                    .offset(x: 2, y: 2)
+                    .onAppear { pulse = true }
+            }
+        }
     }
 }

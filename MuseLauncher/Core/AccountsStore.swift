@@ -70,6 +70,7 @@ public final class AccountsStore {
     private static let keyList = "accounts.list"
     private static let keyListPrev = "accounts.list_prev"
     private static let keyListCorrupt = "accounts.list_corrupt"
+    private static let keyGroups = "accounts.groups"
     private static let keyNextId = "accounts.next_id"
     private static let keyCurrentId = "accounts.current_id"
     private static let keyFullscreen = "settings.fullscreen"
@@ -89,12 +90,14 @@ public final class AccountsStore {
     private static let keyBlockWebRTC = "settings.block_webrtc"
     private static let keyGithubHansEnabled = "settings.github_hans_enabled"
     private static let keyXSwipeBackEnabled = "settings.x_swipe_back_enabled"
+    private static let keyPageTranslateBilingual = "settings.page_translate_bilingual"
 
     private let kv: KeyValueStore
     private let useKeychain: Bool
     private var loadNotice: LoadNotice?
 
     public private(set) var accounts: [Account] = []
+    public private(set) var groups: [AccountGroup] = []
     public var currentId: Int64 = 1
 
     public init(store: KeyValueStore = UserDefaultsStore(), useKeychain: Bool = true) {
@@ -141,6 +144,94 @@ public final class AccountsStore {
         if storedNext <= maxId {
             kv.set(maxId + 1, forKey: Self.keyNextId)
         }
+        if let rawGroups = kv.string(forKey: Self.keyGroups),
+           let data = rawGroups.data(using: .utf8),
+           let parsedGroups = try? JSONDecoder().decode([AccountGroup].self, from: data) {
+            groups = parsedGroups
+        } else {
+            groups = []
+        }
+        sanitizeDanglingGroupIds()
+    }
+
+    private func sanitizeDanglingGroupIds() {
+        let validIds = Set(groups.map(\.id))
+        var changed = false
+        for i in accounts.indices {
+            if let gid = accounts[i].groupId, !validIds.contains(gid) {
+                accounts[i].groupId = nil
+                changed = true
+            }
+        }
+        if changed {
+            saveList()
+        }
+    }
+
+    private func saveGroups() {
+        guard let data = try? JSONEncoder().encode(groups),
+              let raw = String(data: data, encoding: .utf8) else { return }
+        kv.set(raw, forKey: Self.keyGroups)
+    }
+
+    @discardableResult
+    public func addGroup(name: String, icon: String = "") -> AccountGroup {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let group = AccountGroup(name: trimmedName.isEmpty ? "分组 \(groups.count + 1)" : trimmedName, icon: icon)
+        groups.append(group)
+        saveGroups()
+        return group
+    }
+
+    public func updateGroup(_ updated: AccountGroup) {
+        guard let idx = groups.firstIndex(where: { $0.id == updated.id }) else { return }
+        let trimmedName = updated.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var copy = updated
+        if !trimmedName.isEmpty { copy.name = trimmedName }
+        copy.icon = updated.icon.trimmingCharacters(in: .whitespacesAndNewlines)
+        groups[idx] = copy
+        saveGroups()
+    }
+
+    @discardableResult
+    public func deleteGroup(id: String) -> Bool {
+        guard let idx = groups.firstIndex(where: { $0.id == id }) else { return false }
+        groups.remove(at: idx)
+        saveGroups()
+        var touched = false
+        for i in accounts.indices where accounts[i].groupId == id {
+            accounts[i].groupId = nil
+            touched = true
+        }
+        if touched {
+            saveList()
+        }
+        return true
+    }
+
+    public func moveGroups(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var copy = groups
+        let moving = source.sorted().map { copy[$0] }
+        for index in source.sorted(by: >) {
+            copy.remove(at: index)
+        }
+        let adjusted = destination - source.filter { $0 < destination }.count
+        let clamped = max(0, min(adjusted, copy.count))
+        copy.insert(contentsOf: moving, at: clamped)
+        groups = copy
+        saveGroups()
+    }
+
+    public func assignAccount(id: Int64, toGroupId groupId: String?) {
+        guard let idx = accounts.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = groupId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let gid = trimmed, !gid.isEmpty {
+            guard groups.contains(where: { $0.id == gid }) else { return }
+            accounts[idx].groupId = gid
+        } else {
+            accounts[idx].groupId = nil
+        }
+        saveList()
     }
 
     private func unsealAll(_ list: [Account]) -> [Account] {
@@ -199,7 +290,8 @@ public final class AccountsStore {
         avatar: String = "m",
         proxy: String = "",
         tags: [String] = [],
-        homeURL: String = MuseUrlHelper.startURL
+        homeURL: String = MuseUrlHelper.startURL,
+        groupId: String? = nil
     ) -> Account {
         let id = nextId()
         let normalizedURL = MuseUrlHelper.normalizeAccountHomeURL(homeURL)
@@ -211,6 +303,14 @@ public final class AccountsStore {
         let finalAvatar = trimmedAvatar.isEmpty
             ? MuseUrlHelper.defaultAvatar(for: normalizedURL)
             : trimmedAvatar
+        let validGroupId: String?
+        if let gid = groupId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !gid.isEmpty,
+           groups.contains(where: { $0.id == gid }) {
+            validGroupId = gid
+        } else {
+            validGroupId = nil
+        }
         let acct = Account(
             id: id,
             name: finalName,
@@ -219,7 +319,8 @@ public final class AccountsStore {
             shortcutToken: nil,
             proxy: proxy.trimmingCharacters(in: .whitespacesAndNewlines),
             tags: tags.filter { !$0.isEmpty },
-            homeURL: normalizedURL
+            homeURL: normalizedURL,
+            groupId: validGroupId
         )
         accounts.append(acct)
         saveList()
@@ -308,6 +409,10 @@ public final class AccountsStore {
         for src in imported {
             if src.id > 0 {
                 if !seen.insert(src.id).inserted { continue }
+                let resolvedGroupId: String? = {
+                    guard let gid = src.groupId, groups.contains(where: { $0.id == gid }) else { return nil }
+                    return gid
+                }()
                 if let idx = accounts.firstIndex(where: { $0.id == src.id }) {
                     var existing = accounts[idx]
                     existing.name = src.name
@@ -315,6 +420,7 @@ public final class AccountsStore {
                     existing.proxy = src.proxy
                     existing.tags = src.tags
                     existing.homeURL = src.homeURL
+                    if let gid = resolvedGroupId { existing.groupId = gid }
                     accounts[idx] = existing
                 } else {
                     let created = Account(
@@ -325,12 +431,14 @@ public final class AccountsStore {
                         shortcutToken: nil,
                         proxy: src.proxy,
                         tags: src.tags,
-                        homeURL: src.homeURL
+                        homeURL: src.homeURL,
+                        groupId: resolvedGroupId
                     )
                     accounts.append(created)
                 }
             } else {
-                _ = addAccount(name: src.name, avatar: src.avatar, proxy: src.proxy, tags: src.tags, homeURL: src.homeURL)
+                let resolvedGroupId = src.groupId.flatMap { gid in groups.contains(where: { $0.id == gid }) ? gid : nil }
+                _ = addAccount(name: src.name, avatar: src.avatar, proxy: src.proxy, tags: src.tags, homeURL: src.homeURL, groupId: resolvedGroupId)
             }
         }
         let maxId = accounts.map(\.id).max() ?? 0
@@ -466,6 +574,11 @@ public final class AccountsStore {
     public var xSwipeBackEnabled: Bool {
         get { kv.bool(forKey: Self.keyXSwipeBackEnabled) ?? true }
         set { kv.set(newValue, forKey: Self.keyXSwipeBackEnabled) }
+    }
+
+    public var pageTranslateBilingual: Bool {
+        get { kv.bool(forKey: Self.keyPageTranslateBilingual) ?? false }
+        set { kv.set(newValue, forKey: Self.keyPageTranslateBilingual) }
     }
 
     public static func appSupportDirectory() -> URL {

@@ -15,6 +15,7 @@ public struct AddAccountSheetView: View {
     @State private var nameText: String = ""
     @State private var avatarText: String = "m"
     @State private var tagsText: String = ""
+    @State private var selectedGroupId: String = ""
     @State private var inheritProxy: Bool = true
     @State private var nameEditedManually: Bool = false
     @State private var avatarEditedManually: Bool = false
@@ -69,7 +70,7 @@ public struct AddAccountSheetView: View {
                             Image(systemName: "character.book.closed")
                                 .font(.caption)
                                 .foregroundColor(.blue)
-                            Text(zh ? "将自动应用 Antigravity-Hans 简体中文汉化（可在设置或地址栏切换）" : "Antigravity-Hans Chinese translation applies automatically (toggle in settings or address bar).")
+                            Text(zh ? "将自动应用 Antigravity-Hans 简体中文汉化（可在设置或地址栏「⋮」菜单切换）" : "Antigravity-Hans Chinese translation applies automatically (toggle in settings or the address bar ⋮ menu).")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
                         }
@@ -78,7 +79,7 @@ public struct AddAccountSheetView: View {
                             Image(systemName: "character.book.closed")
                                 .font(.caption)
                                 .foregroundColor(.blue)
-                            Text(zh ? "将自动应用 GitHub 轻量简体中文汉化（避开代码区与 README，可在地址栏切换）" : "Lightweight GitHub Chinese translation applies automatically (skips code and README; toggle in address bar).")
+                            Text(zh ? "将自动应用 GitHub 完整简体中文汉化（避开代码区与 README，可在地址栏「⋮」菜单切换）" : "Full GitHub Chinese translation applies automatically (skips code and README; toggle in the address bar ⋮ menu).")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
                         }
@@ -105,6 +106,15 @@ public struct AddAccountSheetView: View {
                     }
 
                     TextField(zh ? "标签（逗号分隔）" : "Tags (comma-separated)", text: $tagsText)
+
+                    if !state.accountGroups.isEmpty {
+                        Picker(zh ? "所属分组" : "Group", selection: $selectedGroupId) {
+                            Text(zh ? "不分组（独立显示）" : "None (Ungrouped)").tag("")
+                            ForEach(state.accountGroups) { g in
+                                Text(g.name).tag(g.id)
+                            }
+                        }
+                    }
 
                     if !currentProxy.isEmpty {
                         Toggle(zh ? "继承当前账号的代理配置" : "Inherit current account proxy", isOn: $inheritProxy)
@@ -203,7 +213,8 @@ public struct AddAccountSheetView: View {
             avatar: trimmedAvatar,
             proxy: chosenProxy,
             tags: tags,
-            homeURL: normalizedURL
+            homeURL: normalizedURL,
+            groupId: selectedGroupId.isEmpty ? nil : selectedGroupId
         )
         dismiss()
     }

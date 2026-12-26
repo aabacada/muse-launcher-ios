@@ -1,11 +1,15 @@
 /*
- * GitHub Lightweight Simplified Chinese Localizer for 网页多开 (WebMultiOpen)
- * Terminology & ignore selectors modeled after https://github.com/setube/github-chinese (MIT).
+ * GitHub Full Simplified Chinese Localizer Engine for 网页多开 (WebMultiOpen)
+ * Consumes compiled `setube/github-chinese` v1.9.7+ locale bundle (`globalThis.__githubChineseLocales['zh-CN'].bundle`)
+ * supporting '\u001f'-packed RuntimeTables, nested merged arrays, plain objects, page-type routing,
+ * contextual rules, regexp rules, attribute rules, labels/listNames/issueTypes, and mobile menus.
  */
 (function () {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
+  const TABLE_SEPARATOR = '\u001f';
   const targetLang = window.__webmultiGitHubHansTargetLang === 'en' ? 'en' : 'zh';
+
   if (window.__webmultiGitHubHansInstalled === true) {
     if (typeof window.__webmultiGitHubSetLang === 'function') {
       window.__webmultiGitHubSetLang(targetLang);
@@ -18,6 +22,9 @@
   let observer = null;
   let flushTimer = null;
   let isApplying = false;
+  let activePathname = null;
+  let activeBundleBuild = null;
+  let pageState = null;
 
   const originals = {
     texts: new WeakMap(),
@@ -31,12 +38,13 @@
     'CANVAS', 'IFRAME', 'OBJECT'
   ]);
 
-  const IGNORE_SELECTORS = [
+  const BASE_IGNORE_SELECTORS = [
     '[translate="no"]',
     '.notranslate',
     '[contenteditable=""]',
     '[contenteditable="true"]',
     '[data-gcn-ignore]',
+    '[data-webmulti-tr="1"]',
     '.blob-code',
     '.blob-code-inner',
     '.blob-num',
@@ -57,14 +65,18 @@
     '[itemprop="additionalName"]',
     '.branch-name',
     '.commit-ref',
-    '.IssueLabel',
     '.react-directory-filename-column',
     '[data-testid="tree-item-link"]',
     '[data-testid="file-name-id"]',
     '[data-testid="repo-name"]',
     '.highlight',
     '.cm-editor'
-  ].join(',');
+  ];
+
+  const LABEL_NAME_SELECTOR = '.IssueLabel, .label, [data-testid="issue-label"], [data-testid="label-name"], [data-name]';
+  const LABEL_DESC_SELECTOR = '[data-testid="label-description"], .js-label-description, .label-description';
+  const LIST_NAME_SELECTOR = '[data-testid="user-list-name"], .js-user-list-menu-content span, [data-view-component="true"].list-name';
+  const ISSUE_TYPE_SELECTOR = '[data-testid="issue-type"], [data-testid="issue-type-token"], .issue-type-token';
 
   const CONTENT_PATTERNS = [
     /^https?:\/\//i,
@@ -77,632 +89,599 @@
     /^v?\d+(?:\.\d+)+(?:[-+][\w.]+)?$/i
   ];
 
-  // High-frequency GitHub UI terms (aligned with setube/github-chinese Mainland Simplified Chinese)
-  const EXACT_MAP = new Map([
-    // Global navigation & header
+  // Minimal fallback dictionary if the external locale bundle is ever missing.
+  const FALLBACK_ENTRIES = [
     ['Home', '首页'],
     ['Feed', '动态'],
     ['Dashboard', '仪表板'],
     ['Issues', '议题'],
     ['Pull requests', '拉取请求'],
-    ['Pull Requests', '拉取请求'],
     ['Discussions', '讨论'],
     ['Actions', '操作'],
     ['Projects', '项目'],
-    ['Models', '模型'],
     ['Wiki', '维基'],
     ['Security', '安全'],
     ['Insights', '洞察'],
     ['Settings', '设置'],
     ['Code', '代码'],
-    ['Agents', '智能体'],
     ['Explore', '探索'],
     ['Marketplace', '应用市场'],
-    ['Trending', '热门'],
-    ['Topics', '主题'],
-    ['Collections', '合集'],
-    ['Events', '活动'],
-    ['GitHub Sponsors', 'GitHub 赞助'],
-    ['Sponsors', '赞助'],
-    ['Notifications', '通知'],
     ['Repositories', '仓库'],
-    ['Codespaces', 'Codespaces'],
-    ['Packages', '软件包'],
-    ['Gists', '代码片段'],
-    ['Copilot', 'Copilot'],
-    ['Menu', '菜单'],
-    ['Open menu', '打开菜单'],
-    ['Close menu', '关闭菜单'],
-    ['Global navigation', '全局导航'],
-    ['Skip to content', '跳转到主要内容'],
-    ['Type / to search', '输入 / 进行搜索'],
-    ['Search GitHub', '搜索 GitHub'],
-    ['Search or jump to...', '搜索或跳转…'],
-    ['Search or jump to…', '搜索或跳转…'],
-    ['Search', '搜索'],
-    ['Create new...', '新建…'],
-    ['Create new…', '新建…'],
-    ['New repository', '新建仓库'],
-    ['Import repository', '导入仓库'],
-    ['New codespace', '新建 Codespace'],
-    ['New gist', '新建代码片段'],
-    ['New organization', '新建组织'],
-    ['New project', '新建项目'],
-    ['New issue', '新建议题'],
-    ['New pull request', '新建拉取请求'],
-    ['Your profile', '你的个人主页'],
-    ['Your repositories', '你的仓库'],
-    ['Your organizations', '你的组织'],
-    ['Your enterprises', '你的企业'],
-    ['Your projects', '你的项目'],
-    ['Your stars', '你的星标'],
-    ['Your gists', '你的代码片段'],
-    ['Your sponsors', '你的赞助'],
-    ['Feature preview', '功能预览'],
-    ['Help', '帮助'],
-    ['Sign in', '登录'],
-    ['Sign up', '注册'],
+    ['Notifications', '通知'],
+    ['Your profile', '个人资料'],
+    ['Your repositories', '我的仓库'],
+    ['Your stars', '我的星标'],
     ['Sign out', '退出登录'],
-    ['Try Enterprise', '试用企业版'],
-    ['Upgrade', '升级'],
-    ['Pricing', '定价'],
-    ['Docs', '文档'],
-    ['Documentation', '文档'],
-    ['Support', '支持'],
-    ['Contact', '联系我们'],
-    ['Status', '状态'],
-    ['Terms', '条款'],
-    ['Privacy', '隐私'],
-    ['Manage cookies', '管理 Cookie'],
-    ['Do not share my personal information', '不要分享我的个人信息'],
-
-    // Dashboard & Feed
-    ['Top Repositories', '常用仓库'],
-    ['Top repositories', '常用仓库'],
-    ['Recent activity', '近期活动'],
-    ['Find a repository...', '查找仓库…'],
-    ['Find a repository…', '查找仓库…'],
-    ['Show more', '显示更多'],
-    ['Show less', '收起'],
-    ['Load more', '加载更多'],
-    ['For you', '为你推荐'],
-    ['Following', '正在关注'],
-    ['Followers', '关注者'],
-    ['Follow', '关注'],
-    ['Unfollow', '取消关注'],
-    ['Latest changes', '最新变更'],
-    ['Explore repositories', '探索仓库'],
-    ['View changelog', '查看更新日志'],
-    ['Changelog', '更新日志'],
-    ['Filter', '筛选'],
-    ['Clear filter', '清除筛选'],
-    ['Filters', '筛选条件'],
-    ['Sort', '排序'],
-    ['Sort by', '排序方式'],
-    ['Reset', '重置'],
-    ['Apply', '应用'],
-    ['All', '全部'],
-    ['None', '无'],
-    ['New', '新建'],
-    ['Start a new repository', '创建新仓库'],
-    ['More', '更多'],
-    ['Less', '更少'],
-
-    // Repository Header & Actions
-    ['Watch', '关注'],
-    ['Watching', '关注中'],
-    ['Unwatch', '取消关注'],
-    ['Fork', '复刻'],
-    ['Forks', '复刻'],
-    ['Forked from', '复刻自'],
-    ['Star', '星标'],
-    ['Starred', '已加星标'],
-    ['Stars', '星标'],
-    ['Unstar', '取消星标'],
-    ['Pin', '置顶'],
-    ['Unpin', '取消置顶'],
-    ['Pinned', '已置顶'],
-    ['Sponsor', '赞助'],
-    ['Public', '公开'],
-    ['Private', '私有'],
-    ['Internal', '内部'],
-    ['Archived', '已归档'],
-    ['Public archive', '公开归档'],
-    ['Private archive', '私有归档'],
-    ['Template', '模板'],
-    ['Public template', '公开模板'],
-    ['Use this template', '使用此模板'],
-    ['Compare', '比较'],
-    ['Sync fork', '同步复刻'],
-    ['Contribute', '贡献'],
-    ['Open in github.dev', '在 github.dev 中打开'],
-    ['Open with GitHub Desktop', '使用 GitHub Desktop 打开'],
-    ['Download ZIP', '下载 ZIP'],
-    ['Clone', '克隆'],
-    ['Local', '本地'],
-    ['HTTPS', 'HTTPS'],
-    ['SSH', 'SSH'],
-    ['GitHub CLI', 'GitHub CLI'],
-    ['Copy url to clipboard', '复制链接到剪贴板'],
-    ['Copy', '复制'],
-    ['Copied!', '已复制！'],
-    ['Copied', '已复制'],
-    ['Branches', '分支'],
-    ['Branch', '分支'],
-    ['Tags', '标签'],
-    ['Tag', '标签'],
-    ['View all branches', '查看所有分支'],
-    ['View all tags', '查看所有标签'],
-    ['Switch branches/tags', '切换分支/标签'],
-    ['Go to file', '转到文件'],
-    ['Add file', '添加文件'],
-    ['Create new file', '创建新文件'],
-    ['Upload files', '上传文件'],
-    ['Raw', '原始内容'],
-    ['Blame', '追溯'],
-    ['History', '历史记录'],
-    ['Edit', '编辑'],
-    ['Edit file', '编辑文件'],
-    ['Preview', '预览'],
-    ['Download', '下载'],
-    ['Download raw file', '下载原始文件'],
-    ['Delete', '删除'],
-    ['Delete file', '删除文件'],
-    ['Delete this file', '删除此文件'],
-    ['Permalink', '永久链接'],
-    ['Line', '行'],
-    ['Lines', '行'],
-    ['Commit', '提交'],
-    ['Commits', '提交'],
-    ['View commit details', '查看提交详情'],
-    ['Latest commit', '最新提交'],
-    ['Files', '文件'],
-    ['Folders', '文件夹'],
-    ['Name', '名称'],
-    ['Last commit message', '最新提交说明'],
-    ['Last commit date', '最新提交时间'],
-    ['Parent directory', '上级目录'],
-    ['No description, website, or topics provided.', '未提供描述、网站或主题。'],
-    ['About', '关于'],
-    ['Releases', '发行版'],
-    ['Release', '发行版'],
-    ['Latest', '最新'],
-    ['Pre-release', '预发布'],
-    ['Draft', '草稿'],
-    ['Assets', '资产文件'],
-    ['Source code (zip)', '源代码 (zip)'],
-    ['Source code (tar.gz)', '源代码 (tar.gz)'],
-    ['No releases published', '尚未发布任何发行版'],
-    ['Create a new release', '创建新发行版'],
-    ['Packages', '软件包'],
-    ['No packages published', '尚未发布任何软件包'],
-    ['Contributors', '贡献者'],
-    ['Languages', '语言'],
-    ['Deployments', '部署'],
-    ['Environments', '环境'],
-    ['Activity', '活动'],
-    ['Custom properties', '自定义属性'],
-    ['Readme', '自述文件'],
-    ['README', '自述文件'],
-    ['License', '许可证'],
-    ['View license', '查看许可证'],
-    ['Contributing', '贡献指南'],
-    ['Code of conduct', '行为准则'],
-    ['Security policy', '安全策略'],
-    ['Citation', '引用'],
-    ['Report repository', '举报仓库'],
-    ['Repository files navigation', '仓库文件导航'],
-    ['Outline', '大纲'],
-    ['Table of contents', '目录'],
-
-    // Repository Settings & Danger Zone
-    ['General', '常规'],
-    ['Access', '访问权限'],
-    ['Collaborators', '协作者'],
-    ['Collaborators and teams', '协作者与团队'],
-    ['Moderation options', '管理选项'],
-    ['Interaction limits', '互动限制'],
-    ['Code review limits', '代码审查限制'],
-    ['Code and automation', '代码与自动化'],
-    ['Rules', '规则'],
-    ['Rulesets', '规则集'],
-    ['Webhooks', 'Webhooks'],
-    ['Code security', '代码安全'],
-    ['Code security and analysis', '代码安全与分析'],
-    ['Secrets and variables', '密钥与变量'],
-    ['Deploy keys', '部署密钥'],
-    ['Pages', 'Pages'],
-    ['Integrations', '集成'],
-    ['GitHub Apps', 'GitHub 应用'],
-    ['Danger Zone', '危险操作区'],
-    ['Repository name', '仓库名称'],
-    ['Rename', '重命名'],
-    ['Default branch', '默认分支'],
-    ['Features', '功能特性'],
-    ['Template repository', '模板仓库'],
-    ['Include all branches', '包含所有分支'],
-    ['Automatically delete head branches', '自动删除源分支'],
-    ['Change visibility', '更改可见性'],
-    ['Change repository visibility', '更改仓库可见性'],
-    ['Transfer', '转移'],
-    ['Transfer ownership', '转移所有权'],
-    ['Archive this repository', '归档此仓库'],
-    ['Unarchive this repository', '取消归档此仓库'],
-    ['Delete this repository', '删除此仓库'],
-    ['Save', '保存'],
-    ['Save changes', '保存更改'],
-    ['Cancel', '取消'],
-    ['Confirm', '确认'],
-    ['Close', '关闭'],
-    ['Open', '开启'],
-    ['Back', '返回'],
-    ['Next', '下一页'],
-    ['Previous', '上一页'],
-    ['Done', '完成'],
-    ['OK', '确定'],
-    ['Yes', '是'],
-    ['No', '否'],
-    ['Submit', '提交'],
-    ['Update', '更新'],
-    ['Remove', '移除'],
-    ['Add', '添加'],
-    ['Create', '创建'],
-    ['Enable', '启用'],
-    ['Disable', '禁用'],
-    ['Enabled', '已启用'],
-    ['Disabled', '已禁用'],
-    ['Loading...', '加载中…'],
-    ['Loading…', '加载中…'],
-    ['Retry', '重试'],
-    ['Refresh', '刷新'],
-    ['Share', '分享'],
-    ['View all', '查看全部'],
-    ['See all', '查看全部'],
-    ['Learn more', '了解更多'],
-    ['Select all', '全选'],
-    ['Clear', '清除'],
-    ['Reset', '重置'],
-
-    // Issues & Pull Requests
-    ['Open', '开启'],
-    ['Opened', '已开启'],
-    ['Closed', '已关闭'],
-    ['Merged', '已合并'],
-    ['Reopen', '重新开启'],
-    ['Reopen issue', '重新开启议题'],
-    ['Reopen pull request', '重新开启拉取请求'],
-    ['Close issue', '关闭议题'],
-    ['Close pull request', '关闭拉取请求'],
-    ['Close with comment', '留言并关闭'],
-    ['Comment', '评论'],
-    ['Comments', '评论'],
-    ['Leave a comment', '添加评论'],
-    ['Write', '编辑'],
-    ['Reply', '回复'],
-    ['Quote reply', '引用回复'],
-    ['Edit comment', '编辑评论'],
-    ['Hide', '隐藏'],
-    ['Minimize', '折叠'],
-    ['Pin issue', '置顶议题'],
-    ['Transfer issue', '转移议题'],
-    ['Lock conversation', '锁定对话'],
-    ['Unlock conversation', '解锁对话'],
-    ['Subscribe', '订阅'],
-    ['Unsubscribe', '取消订阅'],
-    ['You’re receiving notifications because you’re subscribed to this thread.', '你正在接收此主题的通知。'],
-    ['Assignees', '负责人'],
-    ['No one assigned', '未指派负责人'],
-    ['No one—assign yourself', '暂无—指派给自己'],
-    ['assign yourself', '指派给自己'],
-    ['Labels', '标签'],
-    ['None yet', '暂无'],
-    ['No milestone', '无里程碑'],
-    ['Milestone', '里程碑'],
-    ['Milestones', '里程碑'],
-    ['Development', '开发'],
-    ['Reviewers', '审查者'],
-    ['No reviews', '暂无审查'],
-    ['Approve', '批准'],
-    ['Approved', '已批准'],
-    ['Request changes', '请求更改'],
-    ['Changes requested', '已请求更改'],
-    ['Review changes', '审查更改'],
-    ['Files changed', '文件变更'],
-    ['Conversation', '对话'],
-    ['Checks', '检查'],
-    ['All checks have passed', '所有检查均已通过'],
-    ['Some checks were not successful', '部分检查未通过'],
-    ['Merge pull request', '合并拉取请求'],
-    ['Confirm merge', '确认合并'],
-    ['Squash and merge', '压缩并合并'],
-    ['Rebase and merge', '变基并合并'],
-    ['Auto-merge', '自动合并'],
-    ['Enable auto-merge', '启用自动合并'],
-    ['Create pull request', '创建拉取请求'],
-    ['Ready for review', '标记为可审查'],
-    ['Convert to draft', '转为草稿'],
-    ['Revert', '还原'],
-    ['No results matched your search.', '没有匹配你搜索的结果。'],
-    ['Try adjusting your search or filter to find what you are looking for.', '请尝试调整搜索词或筛选条件。'],
-    ['Welcome to issues!', '欢迎使用议题！'],
-    ['Author', '作者'],
-    ['Assignee', '负责人'],
-    ['Label', '标签'],
-    ['Type', '类型'],
-    ['Newest', '最新'],
-    ['Oldest', '最早'],
-    ['Most commented', '最多评论'],
-    ['Least commented', '最少评论'],
-    ['Recently updated', '最近更新'],
-    ['Least recently updated', '最早更新'],
-    ['Best match', '最佳匹配'],
-    ['Most stars', '最多星标'],
-    ['Fewest stars', '最少星标'],
-    ['Most forks', '最多复刻'],
-    ['Fewest forks', '最少复刻'],
-    ['Mark as read', '标记为已读'],
-    ['Mark all as read', '全部标记为已读'],
-    ['Done', '已完成'],
-    ['Save for later', '稍后查看'],
-
-    // Actions & Workflows
-    ['All workflows', '所有工作流'],
-    ['Workflows', '工作流'],
-    ['New workflow', '新建工作流'],
-    ['Management', '管理'],
-    ['Caches', '缓存'],
-    ['Attestations', '证明'],
-    ['Runners', '运行器'],
-    ['Run workflow', '运行工作流'],
-    ['Re-run jobs', '重新运行任务'],
-    ['Re-run all jobs', '重新运行所有任务'],
-    ['Re-run failed jobs', '重新运行失败的任务'],
-    ['Cancel workflow', '取消工作流'],
-    ['Delete workflow run', '删除工作流运行记录'],
-    ['Artifacts', '构件'],
-    ['Summary', '摘要'],
-    ['Jobs', '任务'],
-    ['Status', '状态'],
-    ['Event', '事件'],
-    ['Actor', '触发者'],
-    ['Total duration', '总耗时'],
-    ['Succeeded', '已成功'],
-    ['Success', '成功'],
-    ['Failure', '失败'],
-    ['Failed', '失败'],
-    ['Cancelled', '已取消'],
-    ['Queued', '排队中'],
-    ['In progress', '运行中'],
-    ['Skipped', '已跳过'],
-    ['Pending', '等待中'],
-    ['Use workflow from', '使用工作流分支'],
-    ['Download log archive', '下载日志归档'],
-    ['View raw logs', '查看原始日志'],
-    ['Usage', '用量'],
-    ['Build', '构建'],
-
-    // Profile & Stars
-    ['Overview', '概览'],
-    ['Popular repositories', '热门仓库'],
-    ['Edit profile', '编辑个人资料'],
-    ['Achievements', '成就'],
-    ['Organizations', '组织'],
-    ['Highlights', '亮点'],
-    ['Block or report', '屏蔽或举报'],
-    ['Contributions', '贡献'],
-    ['Contribution activity', '贡献活动'],
-    ['Show more activity', '显示更多活动'],
-    ['Lists', '列表'],
-    ['Create list', '创建列表'],
-    ['Sort by', '排序方式'],
-    ['Recently starred', '最近加星'],
-    ['Recently active', '最近活跃'],
-    ['Name', '名称'],
-    ['All types', '所有类型'],
-    ['Sources', '原创'],
-    ['Archived', '已归档'],
-    ['Can be sponsored', '可赞助'],
-    ['Mirrors', '镜像'],
-    ['Templates', '模板'],
-    ['All languages', '所有语言'],
-    ['Public', '公开'],
-    ['Private', '私有'],
-    ['Select language', '选择语言'],
-    ['Select type', '选择类型'],
-
-    // Search & Explore
-    ['Users', '用户'],
-    ['Commits', '提交'],
-    ['Topics', '主题'],
-    ['Wikis', '维基'],
-    ['Advanced search', '高级搜索'],
-    ['Code results', '代码结果'],
-    ['Repository results', '仓库结果'],
-    ['See what the GitHub community is most excited about today.', '看看今天 GitHub 社区最关注的内容。'],
-    ['Spoken Language:', '口语语言：'],
-    ['Language:', '编程语言：'],
-    ['Date range:', '时间范围：'],
-    ['Today', '今天'],
-    ['This week', '本周'],
-    ['This month', '本月'],
-    ['Any', '不限'],
-
-    // Common phrases & auth
-    ['Username or email address', '用户名或电子邮箱'],
-    ['Password', '密码'],
-    ['Forgot password?', '忘记密码？'],
-    ['New to GitHub?', '第一次使用 GitHub？'],
-    ['Create an account', '创建账号'],
-    ['Signed in as', '当前登录：'],
-    ['Account', '账号'],
-    ['Appearance', '外观'],
-    ['Accessibility', '无障碍'],
-    ['Emails', '邮箱'],
-    ['Password and authentication', '密码与身份验证'],
-    ['Sessions', '会话'],
-    ['SSH and GPG keys', 'SSH 与 GPG 密钥'],
-    ['Developer settings', '开发者设置'],
-    ['Personal access tokens', '个人访问令牌'],
-    ['Saved replies', '保存的回复'],
-    ['Scheduled reminders', '定时提醒'],
-    ['Billing and plans', '账单与套餐'],
-    ['Security log', '安全日志'],
-    ['Set status', '设置状态'],
-    ['Edit status', '编辑状态'],
-    ['Clear status', '清除状态'],
-    ['Enter your comment here...', '在此输入评论…'],
-    ['Enter your comment here…', '在此输入评论…'],
-    ['Add a title', '添加标题'],
-    ['Add a description', '添加描述'],
-    ['Filter by author', '按作者筛选'],
-    ['Filter by label', '按标签筛选'],
-    ['Filter by milestone', '按里程碑筛选'],
-    ['Filter by assignee', '按负责人筛选'],
-    ['Filter by reviews', '按审查状态筛选'],
-    ['Newest first', '最新优先'],
-    ['Oldest first', '最早优先'],
-    ['Yesterday', '昨天'],
-    ['Just now', '刚刚'],
-    ['Go to', '转到'],
-    ['View', '查看'],
-    ['Open in', '打开方式'],
-    ['Manage', '管理'],
-    ['Configure', '配置'],
-    ['Save', '保存'],
-    ['Delete', '删除'],
-    ['Create', '创建'],
-    ['Update', '更新'],
-    ['Copy link', '复制链接'],
-    ['Copy path', '复制路径'],
-    ['Copy permalink', '复制永久链接'],
-    ['Expand', '展开'],
-    ['Collapse', '折叠'],
-    ['Expand all', '全部展开'],
-    ['Collapse all', '全部折叠'],
-    ['Wrap lines', '自动换行'],
-    ['No wrap', '不换行'],
-    ['Show whitespace changes', '显示空白字符更改'],
-    ['Hide whitespace changes', '隐藏空白字符更改'],
-    ['Unified', '统一视图'],
-    ['Split', '拆分视图'],
-    ['Viewed', '已查看'],
-    ['Mark as viewed', '标记为已查看']
-  ]);
-
-  const EXACT_LOWER_MAP = new Map();
-  EXACT_MAP.forEach((zh, en) => {
-    EXACT_LOWER_MAP.set(en.toLowerCase(), zh);
-  });
-
-  const REGEX_RULES = [
-    [/^([\d.,]+[kKmMbB]?)\s+Commits?$/i, '$1 次提交'],
-    [/^([\d.,]+[kKmMbB]?)\s+Branches$/i, '$1 个分支'],
-    [/^([\d.,]+[kKmMbB]?)\s+Branch$/i, '$1 个分支'],
-    [/^([\d.,]+[kKmMbB]?)\s+Tags$/i, '$1 个标签'],
-    [/^([\d.,]+[kKmMbB]?)\s+Tag$/i, '$1 个标签'],
-    [/^([\d.,]+[kKmMbB]?)\s+Releases?$/i, '$1 个发行版'],
-    [/^([\d.,]+[kKmMbB]?)\s+Contributors?$/i, '$1 位贡献者'],
-    [/^([\d.,]+[kKmMbB]?)\s+stars?$/i, '$1 星标'],
-    [/^([\d.,]+[kKmMbB]?)\s+forks?$/i, '$1 复刻'],
-    [/^([\d.,]+[kKmMbB]?)\s+watching$/i, '$1 关注'],
-    [/^([\d.,]+[kKmMbB]?)\s+followers?$/i, '$1 位关注者'],
-    [/^([\d.,]+[kKmMbB]?)\s+following$/i, '$1 正在关注'],
-    [/^([\d.,]+[kKmMbB]?)\s+Open$/i, '$1 个开启'],
-    [/^([\d.,]+[kKmMbB]?)\s+Closed$/i, '$1 个已关闭'],
-    [/^([\d.,]+[kKmMbB]?)\s+comments?$/i, '$1 条评论'],
-    [/^([\d.,]+[kKmMbB]?)\s+results?$/i, '$1 条结果'],
-    [/^([\d.,]+[kKmMbB]?)\s+repositor(?:y|ies)$/i, '$1 个仓库'],
-    [/^([\d.,]+[kKmMbB]?)\s+files? changed$/i, '$1 个文件变更'],
-    [/^([\d.,]+[kKmMbB]?)\s+workflow runs?$/i, '$1 次工作流运行'],
-    [/^([\d.,]+[kKmMbB]?)\s+assets?$/i, '$1 个资产文件'],
-    [/^([\d.,]+[kKmMbB]?)\s+packages?$/i, '$1 个软件包'],
-    [/^([\d.,]+[kKmMbB]?)\s+discussions?$/i, '$1 条讨论'],
-    [/^([\d.,]+[kKmMbB]?)\s+projects?$/i, '$1 个项目'],
-    [/^([\d.,]+)\s+seconds? ago$/i, '$1 秒前'],
-    [/^([\d.,]+)\s+minutes? ago$/i, '$1 分钟前'],
-    [/^([\d.,]+)\s+hours? ago$/i, '$1 小时前'],
-    [/^([\d.,]+)\s+days? ago$/i, '$1 天前'],
-    [/^([\d.,]+)\s+weeks? ago$/i, '$1 周前'],
-    [/^([\d.,]+)\s+months? ago$/i, '$1 个月前'],
-    [/^([\d.,]+)\s+years? ago$/i, '$1 年前'],
-    [/^Updated\s+(.+)$/i, (_, rest) => `更新于 ${translatePhrase(rest)}`],
-    [/^Created\s+(.+)$/i, (_, rest) => `创建于 ${translatePhrase(rest)}`],
-    [/^Opened\s+(.+)$/i, (_, rest) => `开启于 ${translatePhrase(rest)}`],
-    [/^Closed\s+(.+)$/i, (_, rest) => `关闭于 ${translatePhrase(rest)}`],
-    [/^Merged\s+(.+)$/i, (_, rest) => `合并于 ${translatePhrase(rest)}`],
-    [/^Published\s+(.+)$/i, (_, rest) => `发布于 ${translatePhrase(rest)}`],
-    [/^Released\s+(.+)$/i, (_, rest) => `发布于 ${translatePhrase(rest)}`],
-    [/^Last updated\s+(.+)$/i, (_, rest) => `上次更新于 ${translatePhrase(rest)}`],
-    [/^Showing\s+([\d.,]+)\s+available\s+repositories?$/i, '显示 $1 个可用仓库'],
-    [/^\+\s*([\d.,]+)\s+contributors?$/i, '+ $1 位贡献者'],
-    [/^\+\s*([\d.,]+)\s+releases?$/i, '+ $1 个发行版'],
-    [/^View\s+all\s+([\d.,]+)\s+branches$/i, '查看全部 $1 个分支'],
-    [/^View\s+all\s+([\d.,]+)\s+tags$/i, '查看全部 $1 个标签'],
-    [/^Search\s+(.+?)\s+issues?$/i, '搜索 $1 议题'],
-    [/^No\s+(.+?)\s+found\.?$/i, '未找到 $1。'],
-    [/^Filter\s+by\s+(.+)$/i, '按 $1 筛选'],
-    [/^Star\s+(.+)$/, '给 $1 加星'],
-    [/^Unstar\s+(.+)$/, '取消星标 $1'],
-    [/^Fork\s+(.+)$/, '复刻 $1']
+    ['Open menu', '打开菜单'],
+    ['Close menu', '关闭菜单']
   ];
 
-  function isLikelyUserContent(trimmed) {
-    if (!trimmed || trimmed.length > 220) return true;
+  // Page routing tables mirroring setube/github-chinese/src/core/page.ts
+  const RESERVED_TOP_PATHS = new Set([
+    'about', 'account', 'account_verifications', 'advisories', 'apps', 'auth',
+    'codespaces', 'collections', 'community', 'contact', 'copilot', 'customer-stories',
+    'dashboard', 'dashboard-feed', 'discussions', 'education', 'enterprise', 'events',
+    'explore', 'features', 'feed', 'gist', 'git-guides', 'github-copilot', 'import',
+    'issues', 'join', 'login', 'logout', 'marketplace', 'mcp', 'mobile', 'models',
+    'move_work', 'new', 'notifications', 'open-source', 'organizations', 'orgs',
+    'partners', 'password_reset', 'platform', 'premium-support', 'pricing', 'projects',
+    'pulls', 'readme', 'redeem', 'repos', 'resources', 'search', 'security', 'services',
+    'session', 'sessions', 'settings', 'showcases', 'signup', 'site', 'sitemap',
+    'solutions', 'spark', 'sponsoring', 'sponsors', 'stars', 'team', 'topics',
+    'trending', 'trust-center', 'users', 'watching', 'why-github'
+  ]);
+
+  const TOP_SUBSECTION = {
+    'apps/desktop': ['marketing-pages'],
+    'account/organizations': ['new'],
+    'resources/events': ['explore'],
+    'open-source/sponsors': ['sponsors'],
+    'pricing/': ['new']
+  };
+
+  const TOP_SECTION = {
+    '': ['dashboard'],
+    dashboard: ['dashboard'],
+    'dashboard-feed': ['dashboard'],
+    feed: ['dashboard'],
+    explore: ['explore'],
+    trending: ['explore'],
+    topics: ['explore'],
+    collections: ['explore'],
+    events: ['explore'],
+    showcases: ['explore'],
+    notifications: ['notifications'],
+    watching: ['notifications'],
+    settings: ['settings'],
+    search: ['search'],
+    new: ['new'],
+    import: ['new'],
+    move_work: ['new'],
+    login: ['auth'],
+    logout: ['auth'],
+    signup: ['auth'],
+    join: ['auth'],
+    session: ['auth'],
+    sessions: ['auth'],
+    password_reset: ['auth'],
+    account_verifications: ['auth'],
+    codespaces: ['codespaces'],
+    copilot: ['copilot'],
+    'github-copilot': ['copilot'],
+    'git-guides': ['git-guides'],
+    marketplace: ['marketplace'],
+    platform: ['marketing-pages'],
+    services: ['marketing-pages'],
+    mobile: ['marketing-pages'],
+    apps: ['marketplace'],
+    sponsors: ['sponsors'],
+    sponsoring: ['sponsors'],
+    projects: ['projects'],
+    issues: ['issues'],
+    pulls: ['pulls'],
+    discussions: ['discussions'],
+    advisories: ['security'],
+    stars: ['profile'],
+    repos: ['organization'],
+    education: ['education'],
+    features: ['features'],
+    mcp: ['mcp'],
+    account: ['settings'],
+    redeem: ['settings']
+  };
+
+  const REPO_SECTION = {
+    '': ['code'],
+    tree: ['code'],
+    blob: ['code'],
+    blame: ['code'],
+    edit: ['code'],
+    new: ['code'],
+    upload: ['code'],
+    delete: ['code'],
+    find: ['code'],
+    search: ['search'],
+    commits: ['commits'],
+    commit: ['commits'],
+    branches: ['commits'],
+    activity: ['commits'],
+    compare: ['commits', 'pulls'],
+    issues: ['issues'],
+    labels: ['issues'],
+    milestones: ['issues'],
+    milestone: ['issues'],
+    pull: ['pulls'],
+    pulls: ['pulls'],
+    queue: ['pulls'],
+    stacks: ['pulls'],
+    stack: ['pulls'],
+    actions: ['actions'],
+    deployments: ['actions'],
+    environments: ['actions'],
+    runs: ['actions'],
+    attestations: ['actions'],
+    projects: ['projects'],
+    releases: ['releases'],
+    tags: ['releases'],
+    pkgs: ['packages'],
+    packages: ['packages'],
+    wiki: ['wiki'],
+    discussions: ['discussions'],
+    security: ['security'],
+    insights: ['insights'],
+    pulse: ['insights'],
+    graphs: ['insights'],
+    network: ['insights'],
+    forks: ['insights'],
+    community: ['insights'],
+    stargazers: ['insights'],
+    watchers: ['insights'],
+    settings: ['repo-settings'],
+    rules: ['repo-settings'],
+    fork: ['new'],
+    generate: ['new'],
+    import: ['new'],
+    invitations: ['new'],
+    invite_member: ['repo-settings'],
+    transfer: ['new'],
+    codespaces: ['codespaces'],
+    copilot: ['copilot'],
+    agents: ['copilot'],
+    tasks: ['copilot']
+  };
+
+  function classifyPageKeys(pathname) {
+    const keys = new Set(['common']);
+    const clean = String(pathname || '/').replace(/\/+$/, '') || '/';
+    const parts = clean.split('/').filter(Boolean);
+    const addAll = function (arr) {
+      if (!arr) return;
+      for (let i = 0; i < arr.length; i++) keys.add(arr[i]);
+    };
+
+    if (parts.length === 0) {
+      keys.add('dashboard');
+      return keys;
+    }
+
+    const first = parts[0].toLowerCase();
+    const second = (parts[1] || '').toLowerCase();
+    const third = (parts[2] || '').toLowerCase();
+
+    if (parts.length >= 2) {
+      const subKey = first + '/' + second;
+      if (TOP_SUBSECTION[subKey]) {
+        addAll(TOP_SUBSECTION[subKey]);
+        return keys;
+      }
+    }
+    if (first === 'pricing' && parts.length === 1) {
+      addAll(TOP_SUBSECTION['pricing/']);
+      return keys;
+    }
+
+    if (first === 'orgs') {
+      keys.add('organization');
+      if (third === 'settings') keys.add('org-settings');
+      else if (third === 'installations' || third === 'apps') keys.add('org-apps');
+      else if (third === 'policies') keys.add('org-policies');
+      else if (third === 'security') keys.add('org-security');
+      else if (third === 'projects') keys.add('projects');
+      else if (third === 'discussions') keys.add('discussions');
+      else if (third === 'packages') keys.add('packages');
+      else if (third === 'insights' || third === 'people' || third === 'teams') {
+        keys.add('insights');
+        keys.add('organization');
+      }
+      return keys;
+    }
+
+    if (first === 'users') {
+      keys.add('profile');
+      if (third === 'projects') keys.add('projects');
+      else if (third === 'packages') keys.add('packages');
+      else if (third === 'followers' || third === 'following') keys.add('profile');
+      return keys;
+    }
+
+    if (RESERVED_TOP_PATHS.has(first)) {
+      addAll(TOP_SECTION[first]);
+      if (first === 'settings' && second === 'apps') keys.add('org-apps');
+      if (first === 'settings' && second === 'security') keys.add('security');
+      if (first === 'enterprise') {
+        keys.add('enterprise');
+        keys.add('enterprise-actions-policy');
+        keys.add('enterprise-ai-usage');
+        keys.add('enterprise-security-filters');
+      }
+      if (first === 'sponsors') keys.add('sponsors');
+      if (first === 'marketplace') {
+        keys.add('marketplace');
+        keys.add('marketplace-install');
+        keys.add('marketplace-hook');
+      }
+      if (first === 'security') {
+        keys.add('security');
+        keys.add('dependency-insights');
+        keys.add('secret-patterns');
+      }
+      return keys;
+    }
+
+    if (parts.length === 1) {
+      keys.add('profile');
+      keys.add('organization');
+      return keys;
+    }
+
+    // Repository path: /{owner}/{repo}/{section?}
+    keys.add('repository');
+    const secKey = parts[2] ? third : '';
+    addAll(REPO_SECTION[secKey] || ['code']);
+    if (secKey === 'security' || secKey === 'network') {
+      keys.add('dependency-insights');
+      keys.add('secret-patterns');
+      keys.add('license-policy');
+    }
+    if (secKey === 'issues' || secKey === 'pulls' || secKey === 'pull') {
+      keys.add('issues');
+      keys.add('pulls');
+    }
+    return keys;
+  }
+
+  function addEntries(target, table) {
+    if (!table) return;
+    if (typeof table === 'string') {
+      const items = table.split(TABLE_SEPARATOR);
+      for (let i = 1; i < items.length; i += 2) {
+        const key = items[i - 1];
+        if (key && !target.has(key)) {
+          target.set(key, items[i]);
+        }
+      }
+      return;
+    }
+    if (Array.isArray(table)) {
+      for (let i = 0; i < table.length; i++) {
+        addEntries(target, table[i]);
+      }
+      return;
+    }
+    if (typeof table === 'object') {
+      const keys = Object.keys(table);
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const val = table[key];
+        if (typeof val === 'string' && !target.has(key)) {
+          target.set(key, val);
+        }
+      }
+    }
+  }
+
+  function getLocaleRegistration() {
+    const scope = typeof globalThis !== 'undefined' ? globalThis : window;
+    const reg = scope && scope.__githubChineseLocales;
+    return reg && reg['zh-CN'] ? reg['zh-CN'] : null;
+  }
+
+  function normalizeText(raw) {
+    return raw.replace(/\s+/g, ' ').trim();
+  }
+
+  function buildPageState(pathname) {
+    const reg = getLocaleRegistration();
+    const activeKeys = classifyPageKeys(pathname);
+    const exactMap = new Map();
+    const labelsMap = new Map();
+    const labelDescMap = new Map();
+    const issueTypesMap = new Map();
+    const listNamesMap = new Map();
+    const regexpRules = [];
+    const labelRegexp = [];
+    const contextualRules = [];
+    const attributeRules = [];
+    const extraIgnore = [];
+
+    if (reg && Array.isArray(reg.bundle)) {
+      // Load global label/list/issueType dictionaries from all modules first.
+      for (let i = 0; i < reg.bundle.length; i++) {
+        const entry = reg.bundle[i];
+        if (!Array.isArray(entry) || entry.length < 2) continue;
+        const pageKey = entry[0];
+        const dict = entry[1];
+        if (!dict || typeof dict !== 'object') continue;
+
+        addEntries(labelsMap, dict.labels);
+        addEntries(labelDescMap, dict.labelDescriptions);
+        addEntries(issueTypesMap, dict.issueTypes);
+        addEntries(listNamesMap, dict.listNames);
+        if (Array.isArray(dict.labelRegexp)) {
+          for (let j = 0; j < dict.labelRegexp.length; j++) {
+            const rule = dict.labelRegexp[j];
+            if (Array.isArray(rule) && rule[0] instanceof RegExp) labelRegexp.push(rule);
+          }
+        }
+
+        const isActive = activeKeys.has(pageKey);
+        if (isActive) {
+          addEntries(exactMap, dict.static);
+          addEntries(exactMap, dict.scoped);
+          if (Array.isArray(dict.regexp)) {
+            for (let j = 0; j < dict.regexp.length; j++) {
+              const rule = dict.regexp[j];
+              if (Array.isArray(rule) && rule[0] instanceof RegExp) regexpRules.push(rule);
+            }
+          }
+          if (Array.isArray(dict.contextual)) {
+            for (let j = 0; j < dict.contextual.length; j++) {
+              const rule = dict.contextual[j];
+              if (Array.isArray(rule) && typeof rule[0] === 'string' && rule[1]) {
+                const map = new Map();
+                addEntries(map, rule[1]);
+                if (map.size > 0) {
+                  contextualRules.push({ selector: rule[0], map: map });
+                }
+              }
+            }
+          }
+          if (Array.isArray(dict.attributeRules)) {
+            for (let j = 0; j < dict.attributeRules.length; j++) {
+              const rule = dict.attributeRules[j];
+              if (
+                Array.isArray(rule) &&
+                typeof rule[0] === 'string' &&
+                typeof rule[1] === 'string' &&
+                rule[2] instanceof RegExp
+              ) {
+                attributeRules.push(rule);
+              }
+            }
+          }
+          if (Array.isArray(dict.ignore)) {
+            for (let j = 0; j < dict.ignore.length; j++) {
+              if (typeof dict.ignore[j] === 'string' && dict.ignore[j]) {
+                extraIgnore.push(dict.ignore[j]);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Ensure essential fallback entries are always present even without bundle or if omitted.
+    for (let i = 0; i < FALLBACK_ENTRIES.length; i++) {
+      const k = FALLBACK_ENTRIES[i][0];
+      if (!exactMap.has(k)) exactMap.set(k, FALLBACK_ENTRIES[i][1]);
+    }
+
+    // Also include high-frequency mobile drawer/menu terms as safety net.
+    const menuExtras = [
+      ['Your profile', '个人资料'],
+      ['Your repositories', '我的仓库'],
+      ['Your projects', '我的项目'],
+      ['Your packages', '我的软件包'],
+      ['Your stars', '我的星标'],
+      ['Your gists', '我的代码片段'],
+      ['Your organizations', '我的组织'],
+      ['Your enterprises', '我的企业'],
+      ['Your sponsors', '我的赞助'],
+      ['Your Copilot', '我的 Copilot'],
+      ['Set status', '设置状态'],
+      ['Edit status', '编辑状态'],
+      ['Clear status', '清除状态'],
+      ['Feature preview', '功能预览'],
+      ['Try Enterprise', '试用企业版'],
+      ['Upgrade', '升级'],
+      ['GitHub Support', 'GitHub 支持'],
+      ['GitHub Docs', 'GitHub 文档'],
+      ['GitHub Community', 'GitHub 社区'],
+      ['Sign out', '退出登录'],
+      ['Switch account', '切换账号'],
+      ['Add account', '添加账号'],
+      ['All repositories', '全部仓库'],
+      ['Top repositories', '常用仓库'],
+      ['Recent repositories', '最近仓库'],
+      ['Show more', '显示更多'],
+      ['Show less', '收起'],
+      ['Create new', '新建'],
+      ['New repository', '新建仓库'],
+      ['Import repository', '导入仓库'],
+      ['New codespace', '新建 Codespace'],
+      ['New gist', '新建代码片段'],
+      ['New organization', '新建组织'],
+      ['New project', '新建项目'],
+      ['New issue', '新建议题'],
+      ['New pull request', '新建拉取请求'],
+      ['New discussion', '新建讨论']
+    ];
+    for (let i = 0; i < menuExtras.length; i++) {
+      if (!exactMap.has(menuExtras[i][0])) exactMap.set(menuExtras[i][0], menuExtras[i][1]);
+    }
+
+    const ignoreSelector = extraIgnore.length
+      ? BASE_IGNORE_SELECTORS.concat(extraIgnore).join(',')
+      : BASE_IGNORE_SELECTORS.join(',');
+
+    activePathname = pathname;
+    activeBundleBuild = reg ? (reg.build || 'loaded') : 'fallback';
+    pageState = {
+      exactMap: exactMap,
+      labelsMap: labelsMap,
+      labelDescMap: labelDescMap,
+      issueTypesMap: issueTypesMap,
+      listNamesMap: listNamesMap,
+      regexpRules: regexpRules,
+      labelRegexp: labelRegexp,
+      contextualRules: contextualRules,
+      attributeRules: attributeRules,
+      ignoreSelector: ignoreSelector
+    };
+    return pageState;
+  }
+
+  function ensurePageState() {
+    const pathname = (window.location && window.location.pathname) || '/';
+    const reg = getLocaleRegistration();
+    const build = reg ? (reg.build || 'loaded') : 'fallback';
+    if (!pageState || activePathname !== pathname || activeBundleBuild !== build) {
+      return buildPageState(pathname);
+    }
+    return pageState;
+  }
+
+  function shouldSkipElement(el, st) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName;
+    if (IGNORE_TAGS.has(tag)) return true;
+    try {
+      if (el.matches && el.matches(st.ignoreSelector)) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function isLikelyContentValue(trimmed) {
+    if (!trimmed || trimmed.length > 240) return true;
+    if (!/[A-Za-z]/.test(trimmed)) return true;
     for (let i = 0; i < CONTENT_PATTERNS.length; i++) {
       if (CONTENT_PATTERNS[i].test(trimmed)) return true;
     }
     return false;
   }
 
-  function translatePhrase(raw) {
-    if (!raw) return raw;
-    const trimmed = raw.trim();
-    if (!trimmed || isLikelyUserContent(trimmed)) return raw;
-
-    const exact = EXACT_MAP.get(trimmed);
-    if (exact) return raw.replace(trimmed, () => exact);
-
-    const lower = EXACT_LOWER_MAP.get(trimmed.toLowerCase());
-    if (lower) return raw.replace(trimmed, () => lower);
-
-    for (let i = 0; i < REGEX_RULES.length; i++) {
-      const [re, rep] = REGEX_RULES[i];
-      if (re.test(trimmed)) {
-        const replaced = typeof rep === 'function' ? trimmed.replace(re, rep) : trimmed.replace(re, rep);
-        if (replaced !== trimmed) {
-          return raw.replace(trimmed, () => replaced);
+  function applyRegExpRules(trimmed, rules) {
+    for (let i = 0; i < rules.length; i++) {
+      const rule = rules[i];
+      const re = rule[0];
+      const repl = rule[1];
+      try {
+        if (!re.test(trimmed)) continue;
+        if (typeof repl === 'function') {
+          const out = trimmed.replace(re, function () {
+            const args = [];
+            for (let a = 0; a < arguments.length - 2; a++) args.push(arguments[a]);
+            return repl.apply(null, args);
+          });
+          if (typeof out === 'string' && out !== trimmed && out !== 'undefined') return out;
+        } else if (typeof repl === 'string') {
+          const out = trimmed.replace(re, repl);
+          if (out !== trimmed) return out;
         }
-      }
+      } catch (_) {}
     }
+    return null;
+  }
+
+  function lookupContextual(el, trimmed, st) {
+    if (!el || !el.closest || !st.contextualRules.length) return null;
+    for (let i = 0; i < st.contextualRules.length; i++) {
+      const rule = st.contextualRules[i];
+      const hit = rule.map.get(trimmed);
+      if (hit === undefined) continue;
+      try {
+        if (el.matches(rule.selector) || el.closest(rule.selector)) {
+          return hit;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  function lookupSpecialRegions(el, trimmed, st) {
+    if (!el || !el.closest) return null;
+    try {
+      if (st.labelsMap.size && (el.matches(LABEL_NAME_SELECTOR) || el.closest(LABEL_NAME_SELECTOR))) {
+        const hit = st.labelsMap.get(trimmed);
+        if (hit !== undefined) return hit;
+      }
+      if (st.labelDescMap.size && (el.matches(LABEL_DESC_SELECTOR) || el.closest(LABEL_DESC_SELECTOR))) {
+        const hit = st.labelDescMap.get(trimmed);
+        if (hit !== undefined) return hit;
+        const reHit = applyRegExpRules(trimmed, st.labelRegexp);
+        if (reHit !== null) return reHit;
+      }
+      if (st.issueTypesMap.size && (el.matches(ISSUE_TYPE_SELECTOR) || el.closest(ISSUE_TYPE_SELECTOR))) {
+        const hit = st.issueTypesMap.get(trimmed);
+        if (hit !== undefined) return hit;
+      }
+      if (st.listNamesMap.size && (el.matches(LIST_NAME_SELECTOR) || el.closest(LIST_NAME_SELECTOR))) {
+        const hit = st.listNamesMap.get(trimmed);
+        if (hit !== undefined) return hit;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function translatePhrase(raw, el, st) {
+    if (!raw) return raw;
+    const match = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    if (!match) return raw;
+    const leading = match[1];
+    const body = match[2];
+    const trailing = match[3];
+    const normalized = normalizeText(body);
+    if (isLikelyContentValue(normalized)) return raw;
+
+    const ctxHit = lookupContextual(el, normalized, st);
+    if (ctxHit !== null && ctxHit !== undefined) return leading + ctxHit + trailing;
+
+    const specialHit = lookupSpecialRegions(el, normalized, st);
+    if (specialHit !== null && specialHit !== undefined) return leading + specialHit + trailing;
+
+    const exactHit = st.exactMap.get(normalized);
+    if (exactHit !== undefined) return leading + exactHit + trailing;
+
+    // Fallback case-insensitive check for lowercase single/short words in exactMap
+    const reHit = applyRegExpRules(normalized, st.regexpRules);
+    if (reHit !== null) return leading + reHit + trailing;
+
     return raw;
   }
 
-  function shouldSkipElement(el) {
-    if (!el || el.nodeType !== 1) return true;
-    if (IGNORE_TAGS.has(el.tagName)) return true;
-    try {
-      if (el.closest && el.closest(IGNORE_SELECTORS)) return true;
-    } catch (_) {}
-    return false;
-  }
-
-  function shouldSkipTextNode(node) {
-    if (!node || node.nodeType !== 3) return true;
-    const val = node.nodeValue;
-    if (!val || !val.trim()) return true;
-    const parent = node.parentElement;
-    if (!parent) return true;
-    if (IGNORE_TAGS.has(parent.tagName)) return true;
-    // Skip relative-time inner text (we localize via lang="zh-CN")
-    if (parent.tagName === 'RELATIVE-TIME' || parent.tagName === 'LOCAL-TIME' || parent.tagName === 'TIME-AGO') {
-      return true;
+  function applyTimeElement(el) {
+    if (!el || el.nodeType !== 1) return;
+    if (currentLang === 'en') {
+      const rec = originals.timeLangs.get(el);
+      if (rec !== undefined) {
+        if (rec === null) el.removeAttribute('lang');
+        else el.setAttribute('lang', rec);
+        originals.timeLangs.delete(el);
+      }
+      return;
     }
-    return shouldSkipElement(parent);
+    if (!originals.timeLangs.has(el)) {
+      originals.timeLangs.set(el, el.hasAttribute('lang') ? el.getAttribute('lang') : null);
+    }
+    if (el.getAttribute('lang') !== 'zh-CN') {
+      el.setAttribute('lang', 'zh-CN');
+    }
   }
 
-  function applyTextNode(node) {
-    if (shouldSkipTextNode(node)) return;
+  function applyTextNode(node, st) {
+    if (!node || node.nodeType !== 3) return;
     const cur = node.nodeValue;
+    if (!cur) return;
     const rec = originals.texts.get(node);
     if (currentLang === 'en') {
       if (rec && cur === rec.zh) {
@@ -711,30 +690,14 @@
       return;
     }
     if (rec && cur === rec.zh) return;
-    const next = translatePhrase(cur);
+    const next = translatePhrase(cur, node.parentElement, st);
     if (next !== cur) {
       originals.texts.set(node, { orig: cur, zh: next });
       node.nodeValue = next;
     }
   }
 
-  function applyTimeElement(el) {
-    if (!el || (el.tagName !== 'RELATIVE-TIME' && el.tagName !== 'LOCAL-TIME')) return;
-    if (currentLang === 'zh') {
-      if (!originals.timeLangs.has(el)) {
-        originals.timeLangs.set(el, el.getAttribute('lang'));
-      }
-      if (el.getAttribute('lang') !== 'zh-CN') {
-        el.setAttribute('lang', 'zh-CN');
-      }
-    } else if (originals.timeLangs.has(el)) {
-      const prev = originals.timeLangs.get(el);
-      if (prev == null) el.removeAttribute('lang');
-      else el.setAttribute('lang', prev);
-    }
-  }
-
-  function applyElementAttrs(el) {
+  function applyElementAttrs(el, st) {
     if (!el || el.nodeType !== 1) return;
     const tag = el.tagName;
     if (tag === 'SCRIPT' || tag === 'STYLE') return;
@@ -743,10 +706,10 @@
       return;
     }
     try {
-      if (el.matches && (el.matches('.notranslate,[translate="no"],[data-gcn-ignore]'))) return;
+      if (el.matches && el.matches('.notranslate,[translate="no"],[data-gcn-ignore]')) return;
     } catch (_) {}
 
-    const attrs = ['placeholder', 'aria-label', 'title'];
+    const attrs = ['placeholder', 'aria-label', 'title', 'data-confirm'];
     if (tag === 'INPUT') {
       const t = (el.getAttribute('type') || '').toLowerCase();
       if (t === 'submit' || t === 'button' || t === 'reset') {
@@ -755,6 +718,39 @@
     }
 
     let map = originals.attrs.get(el);
+
+    // Apply selector-scoped attribute rules from setube/github-chinese
+    if (currentLang === 'zh' && st.attributeRules.length) {
+      for (let i = 0; i < st.attributeRules.length; i++) {
+        const rule = st.attributeRules[i];
+        try {
+          if (!el.matches || !el.matches(rule[0])) continue;
+          const attr = rule[1];
+          const cur = el.getAttribute(attr);
+          if (!cur) continue;
+          const rec = map && map[attr];
+          if (rec && cur === rec.zh) continue;
+          const normalized = normalizeText(cur);
+          if (!rule[2].test(normalized)) continue;
+          const next = typeof rule[3] === 'function'
+            ? normalized.replace(rule[2], function () {
+                const args = [];
+                for (let a = 0; a < arguments.length - 2; a++) args.push(arguments[a]);
+                return rule[3].apply(null, args);
+              })
+            : normalized.replace(rule[2], rule[3]);
+          if (typeof next === 'string' && next !== cur && next !== normalized && next !== 'undefined') {
+            if (!map) {
+              map = {};
+              originals.attrs.set(el, map);
+            }
+            map[attr] = { orig: cur, zh: next };
+            el.setAttribute(attr, next);
+          }
+        } catch (_) {}
+      }
+    }
+
     for (let i = 0; i < attrs.length; i++) {
       const attr = attrs[i];
       const cur = el.getAttribute(attr);
@@ -767,7 +763,7 @@
         continue;
       }
       if (rec && cur === rec.zh) continue;
-      const next = translatePhrase(cur);
+      const next = translatePhrase(cur, el, st);
       if (next !== cur) {
         if (!map) {
           map = {};
@@ -781,17 +777,21 @@
 
   function walkSubtree(root) {
     if (!root) return;
+    const st = ensurePageState();
     isApplying = true;
     try {
       if (root.nodeType === 3) {
-        applyTextNode(root);
+        const parent = root.parentElement;
+        if (parent && !shouldSkipElement(parent, st)) {
+          applyTextNode(root, st);
+        }
         return;
       }
       if (root.nodeType !== 1 && root.nodeType !== 9) return;
       const startEl = root.nodeType === 9 ? root.documentElement : root;
       if (!startEl) return;
 
-      applyElementAttrs(startEl);
+      applyElementAttrs(startEl, st);
       if (startEl.tagName !== 'SCRIPT' && startEl.tagName !== 'STYLE') {
         const walker = document.createTreeWalker(
           startEl,
@@ -802,10 +802,9 @@
                 if (node.tagName === 'RELATIVE-TIME' || node.tagName === 'LOCAL-TIME') {
                   return NodeFilter.FILTER_ACCEPT;
                 }
-                if (shouldSkipElement(node)) {
-                  // Still allow attributes on editable inputs/textareas (e.g. placeholders)
+                if (shouldSkipElement(node, st)) {
                   if (node.tagName === 'TEXTAREA' || (node.getAttribute && node.getAttribute('placeholder'))) {
-                    applyElementAttrs(node);
+                    applyElementAttrs(node, st);
                   }
                   return NodeFilter.FILTER_REJECT;
                 }
@@ -817,8 +816,8 @@
         );
         let cur = walker.nextNode();
         while (cur) {
-          if (cur.nodeType === 1) applyElementAttrs(cur);
-          else applyTextNode(cur);
+          if (cur.nodeType === 1) applyElementAttrs(cur, st);
+          else applyTextNode(cur, st);
           cur = walker.nextNode();
         }
       }
@@ -830,22 +829,21 @@
 
   function scheduleWalk(nodes) {
     if (flushTimer) return;
-    flushTimer = setTimeout(() => {
+    flushTimer = setTimeout(function () {
       flushTimer = null;
       if (nodes && nodes.length) {
         for (let i = 0; i < nodes.length; i++) walkSubtree(nodes[i]);
       } else {
         walkSubtree(document);
       }
-    }, 80);
+    }, 60);
   }
 
   function installObserver() {
     if (observer || typeof MutationObserver !== 'function') return;
     const pending = [];
-    observer = new MutationObserver((mutations) => {
-      if (isApplying) return;
-      if (currentLang !== 'zh') return;
+    observer = new MutationObserver(function (mutations) {
+      if (isApplying || currentLang !== 'zh') return;
       for (let i = 0; i < mutations.length; i++) {
         const m = mutations[i];
         if (m.type === 'characterData' && m.target) {
@@ -857,12 +855,12 @@
         }
       }
       if (pending.length && !flushTimer) {
-        flushTimer = setTimeout(() => {
+        flushTimer = setTimeout(function () {
           flushTimer = null;
           const batch = pending.splice(0, pending.length);
           const capped = batch.length > 250 ? [document.body || document] : batch;
           for (let k = 0; k < capped.length; k++) walkSubtree(capped[k]);
-        }, 80);
+        }, 60);
       }
     });
     const root = document.documentElement || document.body;
@@ -881,6 +879,15 @@
     walkSubtree(document);
   };
 
+  window.__webmultiGitHubReinstall = function () {
+    pageState = null;
+    activePathname = null;
+    activeBundleBuild = null;
+    if (currentLang === 'zh') {
+      walkSubtree(document);
+    }
+  };
+
   if (currentLang === 'zh') {
     walkSubtree(document);
   }
@@ -888,7 +895,7 @@
 
   const events = ['turbo:load', 'turbo:render', 'turbo:frame-load', 'pjax:end', 'DOMContentLoaded'];
   for (let i = 0; i < events.length; i++) {
-    document.addEventListener(events[i], () => {
+    document.addEventListener(events[i], function () {
       if (currentLang === 'zh') scheduleWalk();
     });
   }

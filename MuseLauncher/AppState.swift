@@ -26,6 +26,8 @@ public final class AppState: ObservableObject {
     public let webViewPool = WebViewPoolManager()
 
     @Published public var accounts: [Account] = []
+    @Published public var accountGroups: [AccountGroup] = []
+    @Published public var expandedGroupIds: Set<String> = []
     @Published public var currentAccountId: Int64 = 1
     @Published public var isFullscreen: Bool = false
     @Published public var isDrawerOpen: Bool = false
@@ -58,6 +60,9 @@ public final class AppState: ObservableObject {
     @Published public var antigravityKeepEnglishLabels: Bool = false
     @Published public var githubHansEnabled: Bool = true
     @Published public var xSwipeBackEnabled: Bool = true
+    @Published public var isCurrentPageTranslated: Bool = false
+    @Published public var isCurrentPageTranslating: Bool = false
+    @Published public var pageTranslateBilingual: Bool = false
     @Published public var notifiedAccountIds: Set<Int64> = []
 
     @Published public var tasks: [TaskBoardStore.TaskBrief] = []
@@ -115,6 +120,7 @@ public final class AppState: ObservableObject {
     public init() {
         self.store = AccountsStore()
         self.accounts = store.accounts
+        self.accountGroups = store.groups
         self.bookmarks = bookmarksStore.bookmarks
         self.appLockEnabled = appLock.isEnabled
         self.appLockHint = appLock.passwordHint
@@ -129,6 +135,7 @@ public final class AppState: ObservableObject {
         self.antigravityKeepEnglishLabels = store.antigravityKeepEnglishLabels
         self.githubHansEnabled = store.githubHansEnabled
         self.xSwipeBackEnabled = store.xSwipeBackEnabled
+        self.pageTranslateBilingual = store.pageTranslateBilingual
         self.pools = mergedPools.pools
         self.subscriptionList = subscriptions.subscriptions
         self.installedPlugins = pluginManager.listInstalled()
@@ -154,6 +161,13 @@ public final class AppState: ObservableObject {
             self.currentAccountId = store.currentId
             self.isBlankStartScreen = false
             self.currentURL = accounts.first(where: { $0.id == store.currentId })?.homeURL ?? MuseUrlHelper.startURL
+        }
+
+        // Auto-expand only the active account's group on cold launch.
+        if !self.isBlankStartScreen,
+           let gid = accounts.first(where: { $0.id == self.currentAccountId })?.groupId,
+           !gid.isEmpty {
+            self.expandedGroupIds = [gid]
         }
 
         webViewPool.appState = self
@@ -189,6 +203,9 @@ public final class AppState: ObservableObject {
         isBlankStartScreen = false
         currentAccountId = id
         notifiedAccountIds.remove(id)
+        if let gid = accounts.first(where: { $0.id == id })?.groupId, !gid.isEmpty {
+            expandedGroupIds.insert(gid)
+        }
         store.setCurrentId(id)
         if let pool = activeMergedPool, pool.memberAccountIds.contains(id) {
             mergedPools.setActiveMember(poolId: pool.id, accountId: id)
@@ -212,6 +229,8 @@ public final class AppState: ObservableObject {
         isExternalPage = false
         canGoBack = false
         canGoForward = false
+        isCurrentPageTranslated = false
+        isCurrentPageTranslating = false
         currentURL = ""
     }
 
@@ -236,10 +255,11 @@ public final class AppState: ObservableObject {
         avatar: String = "",
         proxy: String? = nil,
         tags: [String] = [],
-        homeURL: String = MuseUrlHelper.startURL
+        homeURL: String = MuseUrlHelper.startURL,
+        groupId: String? = nil
     ) -> Account {
         let inheritProxy = proxy ?? (currentAccount?.proxy ?? "")
-        let acct = store.addAccount(name: name, avatar: avatar, proxy: inheritProxy, tags: tags, homeURL: homeURL)
+        let acct = store.addAccount(name: name, avatar: avatar, proxy: inheritProxy, tags: tags, homeURL: homeURL, groupId: groupId)
         accounts = store.accounts
         EmbeddedProxyRuntime.shared.sync(accounts: accounts)
         switchAccount(id: acct.id)
@@ -430,6 +450,121 @@ public final class AppState: ObservableObject {
             forceReinstall: true
         )
         showToast(Strings.t("已恢复内置汉化词库", "Restored bundled translation dictionary", langPref: languagePref))
+    }
+
+    public func updateGitHubChineseDictionary() async -> Result<String, Error> {
+        do {
+            let ver = try await GitHubChineseHelper.updateFromGitHub(
+                proxy: currentAccount?.proxy,
+                accountId: currentAccount?.id
+            )
+            webViewPool.syncGitHubChineseToAll(enabled: githubHansEnabled, forceReinstall: true)
+            showToast(Strings.t("GitHub 词库已更新 (\(ver))", "GitHub dictionary updated (\(ver))", langPref: languagePref))
+            return .success(ver)
+        } catch {
+            showToast(Strings.t("GitHub 词库更新失败：\(error.localizedDescription)", "GitHub dictionary update failed: \(error.localizedDescription)", langPref: languagePref))
+            return .failure(error)
+        }
+    }
+
+    public func resetGitHubChineseDictionary() {
+        GitHubChineseHelper.clearCachedUpdate()
+        webViewPool.syncGitHubChineseToAll(enabled: githubHansEnabled, forceReinstall: true)
+        showToast(Strings.t("已恢复内置 GitHub 词库", "Restored bundled GitHub dictionary", langPref: languagePref))
+    }
+
+    // MARK: - Address Bar Actions & Microsoft Page Translation
+
+    public func copyCurrentURL() {
+        let raw = currentURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = raw.isEmpty ? (currentAccount?.homeURL ?? "") : raw
+        guard !target.isEmpty else { return }
+        UIPasteboard.general.string = target
+        showToast(Strings.t("已复制网址", "URL copied", langPref: languagePref))
+    }
+
+    public func toggleCurrentPageTranslation() {
+        guard !isBlankStartScreen else { return }
+        let targetLang = MicrosoftPageTranslateHelper.targetLanguage(for: languagePref)
+        webViewPool.togglePageTranslation(
+            accountId: currentAccountId,
+            targetLang: targetLang,
+            bilingual: pageTranslateBilingual
+        )
+    }
+
+    public func setPageTranslateBilingual(_ enabled: Bool) {
+        pageTranslateBilingual = enabled
+        store.pageTranslateBilingual = enabled
+        webViewPool.syncPageTranslateBilingualToAll(bilingual: enabled)
+    }
+
+    // MARK: - Left-Rail Account Groups
+
+    public func toggleGroupExpanded(_ groupId: String) {
+        if expandedGroupIds.contains(groupId) {
+            expandedGroupIds.remove(groupId)
+        } else {
+            expandedGroupIds.insert(groupId)
+        }
+    }
+
+    public func groupName(for groupId: String?) -> String? {
+        guard let gid = groupId, !gid.isEmpty else { return nil }
+        return accountGroups.first(where: { $0.id == gid })?.name
+    }
+
+    public func accounts(inGroupId groupId: String) -> [Account] {
+        accounts.filter { $0.groupId == groupId }
+    }
+
+    public func ungroupedAccounts() -> [Account] {
+        let validIds = Set(accountGroups.map(\.id))
+        return accounts.filter { acct in
+            guard let gid = acct.groupId else { return true }
+            return !validIds.contains(gid)
+        }
+    }
+
+    public func groupHasUnreadNotification(_ groupId: String) -> Bool {
+        accounts.contains { $0.groupId == groupId && notifiedAccountIds.contains($0.id) }
+    }
+
+    public func groupContainsActiveAccount(_ groupId: String) -> Bool {
+        guard !isBlankStartScreen && activeMergedPoolId == nil else { return false }
+        return accounts.contains { $0.groupId == groupId && $0.id == currentAccountId }
+    }
+
+    @discardableResult
+    public func addAccountGroup(name: String, icon: String = "") -> AccountGroup {
+        let created = store.addGroup(name: name, icon: icon)
+        accountGroups = store.groups
+        return created
+    }
+
+    public func updateAccountGroup(_ group: AccountGroup) {
+        store.updateGroup(group)
+        accountGroups = store.groups
+    }
+
+    public func deleteAccountGroup(id: String) {
+        _ = store.deleteGroup(id: id)
+        accountGroups = store.groups
+        accounts = store.accounts
+        expandedGroupIds.remove(id)
+    }
+
+    public func moveAccountGroups(fromOffsets source: IndexSet, toOffset destination: Int) {
+        store.moveGroups(fromOffsets: source, toOffset: destination)
+        accountGroups = store.groups
+    }
+
+    public func assignAccountToGroup(accountId: Int64, groupId: String?) {
+        store.assignAccount(id: accountId, toGroupId: groupId)
+        accounts = store.accounts
+        if let gid = groupId, !gid.isEmpty, accountId == currentAccountId {
+            expandedGroupIds.insert(gid)
+        }
     }
 
     public func navigateCurrentAccount(to rawURL: String) {

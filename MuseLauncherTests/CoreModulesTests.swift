@@ -498,4 +498,102 @@ final class CoreModulesTests: XCTestCase {
         scrollableWebView.scrollView.setContentOffset(CGPoint(x: 0, y: 300), animated: false)
         XCTAssertEqual(scrollableWebView.scrollView.contentOffset.y, 300)
     }
+
+    func testAccountGroupsStoreCodecAndSafeDeletion() {
+        let kv = InMemoryKeyValueStore()
+        let store = AccountsStore(store: kv, useKeychain: false)
+
+        let aiGroup = store.addGroup(name: "AI 工具", icon: "🤖")
+        let socialGroup = store.addGroup(name: "社交", icon: "")
+        XCTAssertEqual(aiGroup.displayBadge, "🤖")
+        XCTAssertEqual(socialGroup.displayBadge, "社交")
+
+        let a1 = store.addAccount(name: "Muse Work", avatar: "M", homeURL: "https://muse.ai/", groupId: aiGroup.id)
+        let a2 = store.addAccount(name: "X Main", avatar: "X", homeURL: "https://x.com/")
+        store.assignAccount(id: a2.id, toGroupId: socialGroup.id)
+        XCTAssertEqual(store.findById(a1.id)?.groupId, aiGroup.id)
+        XCTAssertEqual(store.findById(a2.id)?.groupId, socialGroup.id)
+
+        // JSON codec round-trip preserves group_id and keeps legacy entries without group_id as nil
+        let encoded = AccountJsonCodec.toJson(store.accounts)
+        XCTAssertNotNil(encoded)
+        let decoded = AccountJsonCodec.fromJsonOrNull(encoded)
+        XCTAssertEqual(decoded?.first(where: { $0.id == a1.id })?.groupId, aiGroup.id)
+        XCTAssertEqual(decoded?.first(where: { $0.id == a2.id })?.groupId, socialGroup.id)
+
+        let legacyJSON = #"[{"id":99,"name":"Legacy","avatar":"L","hasImage":false,"proxy":"","tags":[],"home_url":"https://muse.ai/"}]"#
+        let legacyParsed = AccountJsonCodec.fromJsonOrNull(legacyJSON)
+        XCTAssertEqual(legacyParsed?.count, 1)
+        XCTAssertNil(legacyParsed?.first?.groupId)
+
+        // Reload persistence check
+        let reloaded = AccountsStore(store: kv, useKeychain: false)
+        XCTAssertEqual(reloaded.groups.count, 2)
+        XCTAssertEqual(reloaded.findById(a1.id)?.groupId, aiGroup.id)
+
+        // Deleting a group preserves member accounts and ungroups them
+        let countBefore = reloaded.accounts.count
+        XCTAssertTrue(reloaded.deleteGroup(id: aiGroup.id))
+        XCTAssertEqual(reloaded.accounts.count, countBefore)
+        XCTAssertNotNil(reloaded.findById(a1.id))
+        XCTAssertNil(reloaded.findById(a1.id)?.groupId)
+        XCTAssertEqual(reloaded.findById(a2.id)?.groupId, socialGroup.id)
+    }
+
+    func testMicrosoftPageTranslateHelperAndBilingualSetting() throws {
+        // HTML escape/decode round-trip matching OnlyTranslate microsoft.ts
+        let sample = "AT&T <script> & \"quote\""
+        let escaped = MicrosoftPageTranslateHelper.escapePlainText(sample)
+        XCTAssertEqual(escaped, "AT&amp;T &lt;script&gt; &amp; \"quote\"")
+        XCTAssertEqual(MicrosoftPageTranslateHelper.decodePlainText(escaped), sample)
+
+        // Batch JSON response parsing
+        let payload = """
+        [
+          {"detectedLanguage":{"language":"en","score":0.95},"translations":[{"text":"你好 &amp; 世界","to":"zh-Hans"}]},
+          {"detectedLanguage":{"language":"en","score":0.90},"translations":[{"text":"&lt;打开菜单&gt;","to":"zh-Hans"}]}
+        ]
+        """
+        let parsed = try MicrosoftPageTranslateHelper.parsePrimaryResponse(Data(payload.utf8), expectedCount: 2)
+        XCTAssertEqual(parsed, ["你好 & 世界", "<打开菜单>"])
+
+        // Target language mapping
+        XCTAssertEqual(MicrosoftPageTranslateHelper.targetLanguage(for: LocaleHelper.langZh), "zh-Hans")
+        XCTAssertEqual(MicrosoftPageTranslateHelper.targetLanguage(for: LocaleHelper.langEn), "en")
+
+        // Bilingual mode setting default & persistence
+        let kv = InMemoryKeyValueStore()
+        let store = AccountsStore(store: kv, useKeychain: false)
+        XCTAssertFalse(store.pageTranslateBilingual)
+        store.pageTranslateBilingual = true
+        XCTAssertTrue(AccountsStore(store: kv, useKeychain: false).pageTranslateBilingual)
+
+        // Bundled JS engine loads cleanly
+        let script = MicrosoftPageTranslateHelper.loadPageTranslateScript()
+        XCTAssertNotNil(script)
+        XCTAssertTrue(script?.contains("__webmultiPageTranslate") == true)
+        XCTAssertTrue(script?.contains("MuseTranslate") == true)
+    }
+
+    func testGitHubChineseFullBundleValidation() {
+        let localeJS = GitHubChineseHelper.loadLocaleScript()
+        XCTAssertNotNil(localeJS)
+        XCTAssertTrue(GitHubChineseHelper.isValidLocaleBundle(localeJS ?? ""))
+
+        let engineJS = GitHubChineseHelper.loadEngineScript()
+        XCTAssertNotNil(engineJS)
+        XCTAssertTrue(engineJS?.contains("__githubChineseLocales") == true)
+        XCTAssertTrue(engineJS?.contains("__webmultiGitHubReinstall") == true)
+        XCTAssertTrue(engineJS?.contains("\\u001f") == true)
+
+        XCTAssertFalse(GitHubChineseHelper.isValidLocaleBundle("invalid"))
+        XCTAssertEqual(GitHubChineseHelper.currentVersionLabel(), GitHubChineseHelper.bundledVersionLabel)
+
+        let assets: [[String: Any]] = [
+            ["name": "github-chinese-1.9.8-sources.zip", "browser_download_url": "https://example.com/sources.zip"],
+            ["name": "github-chinese-1.9.8-edge.zip", "browser_download_url": "https://example.com/edge.zip"],
+            ["name": "github-chinese-1.9.8-chrome.zip", "browser_download_url": "https://example.com/chrome.zip"]
+        ]
+        XCTAssertEqual(GitHubChineseHelper.pickReleaseZipAssetURL(from: assets), "https://example.com/chrome.zip")
+    }
 }

@@ -5,6 +5,10 @@ import SwiftUI
 public struct AccountDrawerView: View {
     @EnvironmentObject private var state: AppState
     @State private var deleteTarget: Account?
+    @State private var deleteGroupTarget: AccountGroup?
+    @State private var showGroupEditor = false
+    @State private var editingGroup: AccountGroup?
+    @State private var assignAfterCreateAccountId: Int64?
 
     public init() {}
 
@@ -63,8 +67,88 @@ public struct AccountDrawerView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
 
-            // Accounts & Merged Pools list
+            // Accounts, Groups & Merged Pools list
             List {
+                Section(header: Text(zh ? "账号分组（左侧栏折叠）" : "Account Groups").font(.caption)) {
+                    ForEach(state.accountGroups) { group in
+                        let memberCount = state.accounts(inGroupId: group.id).count
+                        let isExpanded = state.expandedGroupIds.contains(group.id)
+                        HStack(spacing: 10) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(isExpanded ? p.rowActive : p.cardBg)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .stroke(isExpanded ? p.blue.opacity(0.55) : p.line, lineWidth: 1)
+                                    )
+                                Text(group.displayBadge)
+                                    .font(.system(size: group.displayBadge.count >= 2 ? 12 : 14, weight: .bold))
+                                    .foregroundColor(isExpanded ? p.blue : p.textPrimary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.6)
+                            }
+                            .frame(width: 32, height: 32)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(group.name)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundColor(p.textPrimary)
+                                    .lineLimit(1)
+                                Text(zh ? "\(memberCount) 个账号 · \(isExpanded ? "已展开" : "已折叠")" : "\(memberCount) accounts · \(isExpanded ? "Expanded" : "Collapsed")")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(p.textMuted)
+                            }
+                            Spacer()
+                            Button {
+                                editingGroup = group
+                                assignAfterCreateAccountId = nil
+                                showGroupEditor = true
+                            } label: {
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(p.iconGray)
+                                    .padding(6)
+                            }
+                            .buttonStyle(.borderless)
+
+                            Button {
+                                deleteGroupTarget = group
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(p.iconGray)
+                                    .padding(6)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                                state.toggleGroupExpanded(group.id)
+                            }
+                        }
+                        .listRowBackground(p.drawerBg)
+                    }
+                    .onMove { source, destination in
+                        state.moveAccountGroups(fromOffsets: source, toOffset: destination)
+                    }
+
+                    Button {
+                        editingGroup = nil
+                        assignAfterCreateAccountId = nil
+                        showGroupEditor = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "folder.badge.plus")
+                                .foregroundColor(p.blue)
+                            Text(zh ? "新建账号分组" : "New Account Group")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(p.blue)
+                        }
+                    }
+                    .listRowBackground(p.drawerBg)
+                }
+
                 Section(header: Text(zh ? "账号环境" : "Accounts").font(.caption)) {
                     ForEach(state.filteredAccounts) { acct in
                         let isActive = !state.isBlankStartScreen && acct.id == state.currentAccountId && state.activeMergedPoolId == nil
@@ -86,6 +170,15 @@ public struct AccountDrawerView: View {
                                         Image(systemName: "network")
                                             .font(.system(size: 10))
                                             .foregroundColor(p.blue)
+                                    }
+                                    if let gName = state.groupName(for: acct.groupId) {
+                                        Text(gName)
+                                            .font(.system(size: 9, weight: .semibold))
+                                            .foregroundColor(p.blue)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(p.rowActive))
+                                            .lineLimit(1)
                                     }
                                 }
                                 if !acct.tags.isEmpty {
@@ -125,6 +218,35 @@ public struct AccountDrawerView: View {
                                     state.showToast(zh ? "已将「\(acct.name)」设为启动默认" : "Set \"\(acct.name)\" as default")
                                 } label: {
                                     Label(zh ? "设为启动默认账号" : "Set as Startup Default", systemImage: isStartupDefault ? "star.fill" : "star")
+                                }
+                                Menu {
+                                    ForEach(state.accountGroups) { g in
+                                        Button {
+                                            state.assignAccountToGroup(accountId: acct.id, groupId: g.id)
+                                            state.showToast(zh ? "已移入「\(g.name)」" : "Moved to \"\(g.name)\"")
+                                        } label: {
+                                            Label(g.name, systemImage: acct.groupId == g.id ? "checkmark.circle.fill" : "folder")
+                                        }
+                                    }
+                                    if acct.groupId != nil {
+                                        Divider()
+                                        Button {
+                                            state.assignAccountToGroup(accountId: acct.id, groupId: nil)
+                                            state.showToast(zh ? "已移出分组" : "Removed from group")
+                                        } label: {
+                                            Label(zh ? "移出分组（独立显示）" : "Remove from Group", systemImage: "folder.badge.minus")
+                                        }
+                                    }
+                                    Divider()
+                                    Button {
+                                        editingGroup = nil
+                                        assignAfterCreateAccountId = acct.id
+                                        showGroupEditor = true
+                                    } label: {
+                                        Label(zh ? "新建分组并移入…" : "New Group & Move…", systemImage: "folder.badge.plus")
+                                    }
+                                } label: {
+                                    Label(zh ? "移入分组" : "Move to Group", systemImage: "folder")
                                 }
                                 Divider()
                                 Button(zh ? "上移" : "Move Up") { state.reorderAccount(id: acct.id, action: .up) }
@@ -271,6 +393,41 @@ public struct AccountDrawerView: View {
         } message: {
             Text(zh ? "该账号的独立 Cookie、缓存与登录态将被彻底移除。" : "All isolated cookies, storage, and login sessions for this account will be wiped.")
         }
+        .confirmationDialog(
+            zh ? "删除分组「\(deleteGroupTarget?.name ?? "")」？" : "Delete group \"\(deleteGroupTarget?.name ?? "")\"?",
+            isPresented: Binding(get: { deleteGroupTarget != nil }, set: { if !$0 { deleteGroupTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button(zh ? "仅删除分组（保留账号）" : "Delete Group (Keep Accounts)", role: .destructive) {
+                if let g = deleteGroupTarget {
+                    state.deleteAccountGroup(id: g.id)
+                }
+                deleteGroupTarget = nil
+            }
+            Button(zh ? "取消" : "Cancel", role: .cancel) { deleteGroupTarget = nil }
+        } message: {
+            Text(zh ? "组内账号不会被删除，将恢复为未分组独立显示在左侧导航栏。" : "Member accounts will be kept and shown ungrouped in the left rail.")
+        }
+        .sheet(isPresented: $showGroupEditor) {
+            AccountGroupEditorSheet(
+                existing: editingGroup,
+                zh: zh
+            ) { name, icon in
+                if var g = editingGroup {
+                    g.name = name
+                    g.icon = icon
+                    state.updateAccountGroup(g)
+                } else {
+                    let created = state.addAccountGroup(name: name, icon: icon)
+                    if let acctId = assignAfterCreateAccountId {
+                        state.assignAccountToGroup(accountId: acctId, groupId: created.id)
+                        state.expandedGroupIds.insert(created.id)
+                    }
+                }
+                assignAfterCreateAccountId = nil
+                editingGroup = nil
+            }
+        }
     }
 
     private func drawerToolButton(icon: String, label: String, palette p: ThemePalette, action: @escaping () -> Void) -> some View {
@@ -285,5 +442,52 @@ public struct AccountDrawerView: View {
             }
             .frame(maxWidth: .infinity)
         }
+    }
+}
+
+private struct AccountGroupEditorSheet: View {
+    let existing: AccountGroup?
+    let zh: Bool
+    let onSave: (String, String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var icon: String
+
+    init(existing: AccountGroup?, zh: Bool, onSave: @escaping (String, String) -> Void) {
+        self.existing = existing
+        self.zh = zh
+        self.onSave = onSave
+        _name = State(initialValue: existing?.name ?? "")
+        _icon = State(initialValue: existing?.icon ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section(header: Text(zh ? "分组信息" : "Group Info")) {
+                    TextField(zh ? "分组名称（如 工作、AI、社交）" : "Group Name (e.g. Work, AI)", text: $name)
+                    TextField(zh ? "左侧栏简称 / Emoji（可选，1-2 字符）" : "Short Badge / Emoji (optional)", text: $icon)
+                }
+            }
+            .navigationTitle(existing == nil ? (zh ? "新建分组" : "New Group") : (zh ? "编辑分组" : "Edit Group"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(zh ? "取消" : "Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(zh ? "保存" : "Save") {
+                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        onSave(trimmed, icon.trimmingCharacters(in: .whitespacesAndNewlines))
+                        dismiss()
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.height(260)])
     }
 }

@@ -62,6 +62,17 @@ public struct AccountConfigView: View {
 
                     TextField(zh ? "账号名称" : "Account Name", text: $draft.name)
                     TextField(zh ? "标签（逗号分隔）" : "Tags (comma-separated)", text: $tagsText)
+                    if !state.accountGroups.isEmpty {
+                        Picker(zh ? "所属分组" : "Group", selection: Binding(
+                            get: { draft.groupId ?? "" },
+                            set: { draft.groupId = $0.isEmpty ? nil : $0 }
+                        )) {
+                            Text(zh ? "不分组（独立显示）" : "None (Ungrouped)").tag("")
+                            ForEach(state.accountGroups) { g in
+                                Text(g.name).tag(g.id)
+                            }
+                        }
+                    }
                 }
 
                 Section(

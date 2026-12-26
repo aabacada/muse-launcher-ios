@@ -17,6 +17,8 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
     public var tags: [String]
     /// Bound homepage URL for this isolated account (defaults to Muse).
     public var homeURL: String
+    /// Optional parent `AccountGroup.id` for left-rail folder grouping.
+    public var groupId: String? = nil
     /// Runtime login state probed from site session cookies (not persisted).
     public var logged: Bool = false
 
@@ -37,6 +39,7 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
         proxy: String = "",
         tags: [String] = [],
         homeURL: String = MuseUrlHelper.startURL,
+        groupId: String? = nil,
         logged: Bool = false
     ) {
         self.id = id
@@ -47,11 +50,13 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
         self.proxy = proxy
         self.tags = tags
         self.homeURL = MuseUrlHelper.normalizeAccountHomeURL(homeURL)
+        let trimmedGroup = groupId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.groupId = (trimmedGroup?.isEmpty == false) ? trimmedGroup : nil
         self.logged = logged
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, avatar, hasImage, shortcutToken = "shortcut_token", proxy, tags, homeURL = "home_url"
+        case id, name, avatar, hasImage, shortcutToken = "shortcut_token", proxy, tags, homeURL = "home_url", groupId = "group_id"
     }
 
     public init(from decoder: Decoder) throws {
@@ -68,6 +73,12 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
         proxy = (try? c.decode(String.self, forKey: .proxy)) ?? ""
         tags = ((try? c.decode([String].self, forKey: .tags)) ?? []).filter { !$0.isEmpty }
         homeURL = MuseUrlHelper.normalizeAccountHomeURL(try? c.decodeIfPresent(String.self, forKey: .homeURL))
+        if let gid = try? c.decodeIfPresent(String.self, forKey: .groupId),
+           !gid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            groupId = gid.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            groupId = nil
+        }
         logged = false
     }
 
