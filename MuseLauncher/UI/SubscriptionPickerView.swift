@@ -94,7 +94,7 @@ public struct SubscriptionPickerView: View {
                     .appleFormSurface(palette: state.palette)
                 }
             }
-            .background(state.palette.style == .classicDefault ? Color.clear : state.palette.bg)
+            .background(Color.clear)
             .navigationTitle(onSelect != nil ? (zh ? "从订阅选节点" : "Pick Node") : (zh ? "代理订阅管理" : "Subscriptions"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -219,11 +219,11 @@ public struct SubscriptionPickerView: View {
             .padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: state.palette.controlRadius, style: .continuous)
-                    .fill(state.palette.style == .classicDefault ? state.palette.inputBg : state.palette.fillTertiary)
+                    .fill(state.palette.inputBg)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: state.palette.controlRadius, style: .continuous)
-                    .stroke(state.palette.line, lineWidth: state.palette.style == .classicDefault ? 1 : 0)
+                    .stroke(state.palette.line, lineWidth: 1)
             )
 
             HStack(spacing: 12) {

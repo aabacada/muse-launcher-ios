@@ -557,6 +557,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         if appState.store.autoApproveLevel >= AutoApproveHelper.levelFullBackground { return true }
         if appState.activeFuelAccountId == accountId { return true }
         if appState.downloadManager.bannerDownload != nil && appState.store.currentId == accountId { return true }
+        if !appState.downloadManager.activeDownloads.isEmpty || appState.downloadManager.pendingConfirmation != nil { return true }
         return false
     }
 
@@ -1030,16 +1031,50 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
         let active = registerWKDownload(download)
         let mime = response.mimeType ?? MergedPoolBridgeHelper.guessMime(fromName: suggestedFilename)
         let resolvedName = MediaDownloadManager.resolveFileName(suggested: suggestedFilename, mimeType: mime)
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("wkdl_\(active.token)_\(resolvedName)")
-        try? FileManager.default.removeItem(at: tempURL)
+        let expectedBytes = max(0, response.expectedContentLength)
+        let sourceURL = download.originalRequest?.url ?? response.url
 
-        active.tempURL = tempURL
-        active.fileName = resolvedName
-        active.mimeType = mime
-        active.totalBytes = max(0, response.expectedContentLength)
+        guard let appState else {
+            activeWKDownloads.removeValue(forKey: ObjectIdentifier(download))
+            wkDownloadByToken.removeValue(forKey: active.token)
+            active.invalidateObservers()
+            completionHandler(nil)
+            return
+        }
 
-        appState?.downloadManager.beginNativeDownload(token: active.token, fileName: resolvedName, totalBytes: active.totalBytes)
-        completionHandler(tempURL)
+        appState.downloadManager.requestConfirmation(
+            token: active.token,
+            fileName: resolvedName,
+            totalBytes: expectedBytes,
+            sourceURL: sourceURL
+        ) { [weak self, weak download] approved in
+            guard let self, let download else {
+                completionHandler(nil)
+                return
+            }
+            guard approved else {
+                self.activeWKDownloads.removeValue(forKey: ObjectIdentifier(download))
+                self.wkDownloadByToken.removeValue(forKey: active.token)
+                active.invalidateObservers()
+                completionHandler(nil)
+                return
+            }
+            let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("wkdl_\(active.token)_\(resolvedName)")
+            try? FileManager.default.removeItem(at: tempURL)
+
+            active.tempURL = tempURL
+            active.fileName = resolvedName
+            active.mimeType = mime
+            active.totalBytes = expectedBytes
+
+            self.appState?.downloadManager.beginNativeDownload(
+                token: active.token,
+                fileName: resolvedName,
+                totalBytes: expectedBytes,
+                sourceHost: sourceURL?.host ?? ""
+            )
+            completionHandler(tempURL)
+        }
     }
 
     public func downloadDidFinish(_ download: WKDownload) {
@@ -1063,6 +1098,7 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
         guard let active = activeWKDownloads.removeValue(forKey: oid) else { return }
         wkDownloadByToken.removeValue(forKey: active.token)
         active.invalidateObservers()
+        appState?.downloadManager.dropPendingConfirmation(id: active.token)
         if let tempURL = active.tempURL {
             try? FileManager.default.removeItem(at: tempURL)
         }

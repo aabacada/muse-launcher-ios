@@ -597,41 +597,19 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertEqual(GitHubChineseHelper.pickReleaseZipAssetURL(from: assets), "https://example.com/chrome.zip")
     }
 
-    func testUIStyleDefaultPersistenceAndPaletteTokens() {
-        let kv = InMemoryKeyValueStore()
-        let store = AccountsStore(store: kv, useKeychain: false)
-        XCTAssertEqual(store.uiStyle, AppUIStyle.classicDefault.rawValue)
-        XCTAssertEqual(AppUIStyle.normalize(nil), .classicDefault)
-        XCTAssertEqual(AppUIStyle.normalize("unknown_future_style"), .classicDefault)
-
-        for style in AppUIStyle.allCases {
-            store.uiStyle = style.rawValue
-            let reloaded = AccountsStore(store: kv, useKeychain: false)
-            XCTAssertEqual(reloaded.uiStyle, style.rawValue)
-            XCTAssertEqual(AppUIStyle.normalize(reloaded.uiStyle), style)
-
-            let light = ThemePalette.palette(for: style, isDark: false)
-            let dark = ThemePalette.palette(for: style, isDark: true)
-            XCTAssertEqual(light.style, style)
-            XCTAssertEqual(dark.style, style)
-            XCTAssertFalse(light.isDark)
-            XCTAssertTrue(dark.isDark)
-            XCTAssertEqual(style.displayName(zh: true).isEmpty, false)
-            XCTAssertEqual(style.displayName(zh: false).isEmpty, false)
-            XCTAssertEqual(style.shortName(zh: true).isEmpty, false)
-            XCTAssertEqual(style.summary(zh: true).isEmpty, false)
-        }
-
-        // Verify distinct visual traits of the default & 4 Apple styles (all full-bleed drawerInset == 0)
-        XCTAssertFalse(ThemePalette.palette(for: .classicDefault, isDark: false).usesGlassChrome)
-        XCTAssertTrue(ThemePalette.palette(for: .liquidGlass, isDark: false).usesGlassChrome)
-        XCTAssertEqual(ThemePalette.palette(for: .liquidGlass, isDark: false).drawerInset, 0)
-        XCTAssertGreaterThan(ThemePalette.palette(for: .liquidGlass, isDark: false).specularTopOpacity, 0)
-        XCTAssertEqual(ThemePalette.palette(for: .higClassic, isDark: false).cardStrokeWidth, 0)
-        XCTAssertTrue(ThemePalette.palette(for: .cupertinoPro, isDark: false).usesMonospacedMeta)
-        XCTAssertTrue(ThemePalette.palette(for: .applePaper, isDark: true).usesEditorialStartHeader)
-        XCTAssertEqual(ThemePalette.palette(for: .applePaper, isDark: false).drawerInset, 0)
-        XCTAssertEqual(ThemePalette.palette(for: .applePaper, isDark: false).cardRadius, 20)
+    func testDefaultThemePaletteTokens() {
+        let light = ThemePalette.light
+        let dark = ThemePalette.dark
+        XCTAssertFalse(light.isDark)
+        XCTAssertTrue(dark.isDark)
+        XCTAssertFalse(light.usesGlassChrome)
+        XCTAssertFalse(dark.usesGlassChrome)
+        XCTAssertEqual(light.drawerInset, 0)
+        XCTAssertEqual(dark.drawerInset, 0)
+        XCTAssertEqual(light.drawerCornerRadius, 0)
+        XCTAssertEqual(dark.drawerCornerRadius, 0)
+        XCTAssertEqual(light.cardStrokeWidth, 1.0)
+        XCTAssertEqual(dark.cardStrokeWidth, 1.0)
     }
 
     func testScopedAccountGroupingFilteringAndReordering() {
@@ -733,5 +711,66 @@ final class CoreModulesTests: XCTestCase {
             MediaDownloadManager.resolveFileName(suggested: "bundle", mimeType: "application/zip"),
             "bundle.zip"
         )
+    }
+
+    func testDownloadSpeedConfirmationAndLocalScan() throws {
+        // Speed formatting & EMA smoothing
+        XCTAssertEqual(MediaDownloadManager.formatSpeed(0), "--")
+        XCTAssertEqual(MediaDownloadManager.formatSpeed(-10), "--")
+        XCTAssertTrue(MediaDownloadManager.formatSpeed(2_000_000).hasSuffix("/s"))
+
+        let first = MediaDownloadManager.calculateSmoothedSpeed(previousBps: 0, deltaBytes: 1_000_000, deltaSeconds: 0.5)
+        XCTAssertEqual(first, 2_000_000, accuracy: 1.0)
+        let second = MediaDownloadManager.calculateSmoothedSpeed(previousBps: 2_000_000, deltaBytes: 500_000, deltaSeconds: 0.5)
+        XCTAssertEqual(second, 2_000_000 * 0.65 + 1_000_000 * 0.35, accuracy: 1.0)
+
+        // Confirmation queue ordering & resolution
+        let manager = MediaDownloadManager()
+        var decisions: [String: Bool] = [:]
+        manager.requestConfirmation(
+            token: "r1",
+            fileName: "app.ipa",
+            totalBytes: 1024,
+            sourceURL: URL(string: "https://github.com/aabacada/muse-launcher-ios/releases/download/v26.1229.2/app.ipa")
+        ) { ok in
+            decisions["r1"] = ok
+        }
+        manager.requestConfirmation(
+            token: "r2",
+            fileName: "checksum.sha256",
+            totalBytes: 128,
+            sourceURL: URL(string: "https://github.com/aabacada/muse-launcher-ios/releases/download/v26.1229.2/checksum.sha256")
+        ) { ok in
+            decisions["r2"] = ok
+        }
+        XCTAssertEqual(manager.pendingConfirmation?.id, "r1")
+        XCTAssertEqual(manager.pendingConfirmation?.sourceHost, "github.com")
+
+        manager.confirmPendingDownload(id: "r1")
+        XCTAssertEqual(decisions["r1"], true)
+        XCTAssertEqual(manager.pendingConfirmation?.id, "r2")
+
+        manager.cancelPendingDownload(id: "r2")
+        XCTAssertEqual(decisions["r2"], false)
+        XCTAssertNil(manager.pendingConfirmation)
+
+        // Local directory scanning skips hidden files & sorts newest first
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("muse_dl_scan_\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let oldFile = tempDir.appendingPathComponent("older.zip")
+        let newFile = tempDir.appendingPathComponent("newer.ipa")
+        let hiddenFile = tempDir.appendingPathComponent(".DS_Store")
+        try Data(repeating: 1, count: 100).write(to: oldFile)
+        try Data(repeating: 2, count: 256).write(to: newFile)
+        try Data(repeating: 3, count: 16).write(to: hiddenFile)
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)], ofItemAtPath: oldFile.path)
+        try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_600)], ofItemAtPath: newFile.path)
+
+        let scanned = MediaDownloadManager.scanFiles(in: tempDir)
+        XCTAssertEqual(scanned.map(\.fileName), ["newer.ipa", "older.zip"])
+        XCTAssertEqual(scanned.map(\.fileSize), [256, 100])
     }
 }

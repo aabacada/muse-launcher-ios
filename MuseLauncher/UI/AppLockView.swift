@@ -19,15 +19,9 @@ public struct AppLockOverlayView: View {
 
             VStack(spacing: 18) {
                 Image(systemName: "lock.shield.fill")
-                    .font(.system(size: p.style == .classicDefault ? 52 : 34))
+                    .font(.system(size: 52))
                     .foregroundColor(p.blue)
-                    .frame(width: p.style == .classicDefault ? 58 : 74, height: p.style == .classicDefault ? 58 : 74)
-                    .background {
-                        if p.style != .classicDefault {
-                            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                .fill(p.rowActive)
-                        }
-                    }
+                    .frame(width: 58, height: 58)
 
                 VStack(spacing: 6) {
                     Text(zh ? "网页多开" : "网页多开")
@@ -68,7 +62,7 @@ public struct AppLockOverlayView: View {
                 .padding(.vertical, 12)
                 .background(
                     RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
-                        .fill(p.style == .classicDefault ? p.inputBg : p.groupedBg)
+                        .fill(p.inputBg)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
@@ -87,7 +81,7 @@ public struct AppLockOverlayView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(p.style == .classicDefault ? p.cardBg : p.fillTertiary))
+                    .background(Capsule().fill(p.cardBg))
                     .overlay(
                         Capsule().stroke(p.line, lineWidth: p.cardStrokeWidth > 0 ? 0.6 : 0)
                     )

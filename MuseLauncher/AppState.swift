@@ -33,7 +33,6 @@ public final class AppState: ObservableObject {
     @Published public var isDrawerOpen: Bool = false
     @Published public var searchQuery: String = ""
     @Published public var themeMode: String = "system"
-    @Published public var uiStyle: AppUIStyle = .classicDefault
     @Published public var languagePref: String = "system"
     @Published public var systemColorScheme: ColorScheme = .light
 
@@ -85,6 +84,7 @@ public final class AppState: ObservableObject {
     @Published public var editingAccount: Account?
     @Published public var showAddAccountSheet: Bool = false
     @Published public var showGlobalSettings: Bool = false
+    @Published public var showDownloadsSheet: Bool = false
     @Published public var showTaskBoard: Bool = false
     @Published public var showMergedPoolConfig: Bool = false
     @Published public var editingPool: MergedPoolStore.MergedAccountPool?
@@ -102,7 +102,7 @@ public final class AppState: ObservableObject {
     }
 
     public var palette: ThemePalette {
-        ThemePalette.palette(for: uiStyle, isDark: effectiveIsDark)
+        effectiveIsDark ? .dark : .light
     }
 
     public var currentAccount: Account? {
@@ -129,7 +129,6 @@ public final class AppState: ObservableObject {
         self.blockWebRTC = store.blockWebRTC
         self.isFullscreen = store.isFullscreen
         self.themeMode = store.themeMode
-        self.uiStyle = AppUIStyle.normalize(store.uiStyle)
         self.languagePref = store.languagePref
         self.startupMode = store.startupMode
         self.startupAccountId = store.startupAccountId
@@ -360,11 +359,6 @@ public final class AppState: ObservableObject {
         themeMode = mode
         store.themeMode = mode
         webViewPool.syncThemeToAll(isDark: effectiveIsDark)
-    }
-
-    public func setUIStyle(_ style: AppUIStyle) {
-        uiStyle = style
-        store.uiStyle = style.rawValue
     }
 
     public func setLanguage(_ pref: String) {

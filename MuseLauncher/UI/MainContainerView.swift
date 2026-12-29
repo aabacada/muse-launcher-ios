@@ -100,13 +100,13 @@ public struct MainContainerView: View {
                             }
                         }
 
-                        // Floating download progress / saved banner
+                        // Floating download progress / saved banner (bottom)
                         if let dl = state.downloadManager.bannerDownload {
                             VStack {
+                                Spacer()
                                 downloadBanner(dl: dl, palette: p)
                                     .padding(.horizontal, 12)
-                                    .padding(.top, 10)
-                                Spacer()
+                                    .padding(.bottom, state.toastMessage != nil ? 64 : 16)
                             }
                         }
 
@@ -211,6 +211,11 @@ public struct MainContainerView: View {
                 .environmentObject(state)
                 .appleSheetChrome(palette: p)
         }
+        .sheet(isPresented: $state.showDownloadsSheet) {
+            DownloadsSheetView()
+                .environmentObject(state)
+                .appleSheetChrome(palette: p)
+        }
         .sheet(isPresented: $state.showTaskBoard) {
             TaskBoardSheetView()
                 .environmentObject(state)
@@ -293,6 +298,32 @@ public struct MainContainerView: View {
             )
         }
         .alert(
+            Strings.t("确认下载文件？", "Download File?", langPref: state.languagePref),
+            isPresented: Binding(
+                get: { state.downloadManager.pendingConfirmation != nil },
+                set: { _ in }
+            ),
+            presenting: state.downloadManager.pendingConfirmation
+        ) { req in
+            Button(Strings.t("下载", "Download", langPref: state.languagePref)) {
+                state.downloadManager.confirmPendingDownload(id: req.id)
+            }
+            Button(Strings.t("取消", "Cancel", langPref: state.languagePref), role: .cancel) {
+                state.downloadManager.cancelPendingDownload(id: req.id)
+            }
+        } message: { req in
+            let zh = Strings.isZh(state.languagePref)
+            let sizeText = req.totalBytes > 0
+                ? MediaDownloadManager.formatByteCount(req.totalBytes)
+                : (zh ? "大小未知" : "Unknown")
+            let sourceText = req.sourceHost.isEmpty
+                ? (zh ? "当前网页" : "Current page")
+                : req.sourceHost
+            Text(zh
+                 ? "文件名：\(req.fileName)\n大小：\(sizeText)\n来源：\(sourceText)"
+                 : "File: \(req.fileName)\nSize: \(sizeText)\nSource: \(sourceText)")
+        }
+        .alert(
             Strings.t("允许跳转到外部应用？", "Allow Opening External App?", langPref: state.languagePref),
             isPresented: Binding(
                 get: { state.pendingExternalJump != nil },
@@ -332,7 +363,7 @@ public struct MainContainerView: View {
                     .frame(width: 36, height: 36)
                     .background(
                         RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
-                            .fill(p.style == .classicDefault ? p.cardBg : p.fillTertiary)
+                            .fill(p.cardBg)
                     )
             }
             .buttonStyle(ApplePressButtonStyle())
@@ -402,7 +433,7 @@ public struct MainContainerView: View {
                                 .frame(maxWidth: .infinity)
                                 .background(
                                     RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
-                                        .fill(p.style == .classicDefault ? p.cardBg.opacity(0.65) : p.fillTertiary)
+                                        .fill(p.cardBg.opacity(0.65))
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
@@ -454,7 +485,7 @@ public struct MainContainerView: View {
                                     .frame(width: 36, height: 36)
                                     .background(
                                         RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
-                                            .fill(active ? p.rowActive : (p.style == .classicDefault ? p.cardBg : p.groupedBg))
+                                            .fill(active ? p.rowActive : p.cardBg)
                                     )
                                 Spacer(minLength: 2)
                             }
@@ -676,7 +707,7 @@ public struct MainContainerView: View {
 
             HStack(spacing: 4) {
                 TextField(zh ? "输入网址…" : "Enter URL…", text: $addressInput)
-                    .font(.system(size: 12, design: p.usesMonospacedMeta ? .monospaced : .default))
+                    .font(.system(size: 12))
                     .foregroundColor(p.textPrimary)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
@@ -700,14 +731,14 @@ public struct MainContainerView: View {
             .padding(.horizontal, 8)
             .frame(height: 28)
             .background(
-                RoundedRectangle(cornerRadius: p.style == .classicDefault ? 8 : p.controlRadius, style: .continuous)
-                    .fill(p.style == .classicDefault ? p.inputBg : p.fillTertiary)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(p.inputBg)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: p.style == .classicDefault ? 8 : p.controlRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(
                         addressFieldFocused ? p.blue.opacity(0.7) : p.line,
-                        lineWidth: addressFieldFocused ? 1.2 : (p.style == .classicDefault ? 1 : 0)
+                        lineWidth: addressFieldFocused ? 1.2 : 1
                     )
             )
 
@@ -733,6 +764,18 @@ public struct MainContainerView: View {
                             systemImage: "character.bubble"
                         )
                     }
+                }
+
+                Button {
+                    state.showDownloadsSheet = true
+                } label: {
+                    let activeCount = state.downloadManager.activeDownloads.count
+                    Label(
+                        activeCount > 0
+                            ? (zh ? "下载（\(activeCount) 进行中）" : "Downloads (\(activeCount) active)")
+                            : (zh ? "下载" : "Downloads"),
+                        systemImage: "arrow.down.circle"
+                    )
                 }
 
                 if isGitHub {
@@ -799,34 +842,21 @@ public struct MainContainerView: View {
     private func blankStartView(palette p: ThemePalette) -> some View {
         let zh = Strings.isZh(state.languagePref)
         let columns = [GridItem(.adaptive(minimum: 140), spacing: 12)]
-        let editorial = p.usesEditorialStartHeader
 
         return ScrollView {
-            VStack(alignment: editorial ? .leading : .center, spacing: 20) {
-                VStack(alignment: editorial ? .leading : .center, spacing: 6) {
-                    if p.style == .classicDefault {
-                        Image(systemName: "square.stack.3d.up.fill")
-                            .font(.system(size: 36))
-                            .foregroundColor(p.blue)
-                            .padding(.bottom, 2)
-                    } else {
-                        Image(systemName: "square.stack.3d.up.fill")
-                            .font(.system(size: 24))
-                            .foregroundColor(p.blue)
-                            .frame(width: 48, height: 48)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(p.rowActive)
-                            )
-                            .padding(.bottom, 2)
-                    }
+            VStack(alignment: .center, spacing: 20) {
+                VStack(alignment: .center, spacing: 6) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.system(size: 36))
+                        .foregroundColor(p.blue)
+                        .padding(.bottom, 2)
                     Text(zh ? "网页多开" : "网页多开")
                         .font(.system(size: 22, weight: .bold))
                         .foregroundColor(p.textPrimary)
                     Text(zh ? "选择账号后开始加载网页，未选择前不预加载" : "Pick an account to load its web page. Nothing loads until selected.")
                         .font(.system(size: 13))
                         .foregroundColor(p.textMuted)
-                        .multilineTextAlignment(editorial ? .leading : .center)
+                        .multilineTextAlignment(.center)
                 }
                 .padding(.top, 36)
 
@@ -858,7 +888,7 @@ public struct MainContainerView: View {
                                         .foregroundColor(p.textPrimary)
                                         .lineLimit(1)
                                     Text(acct.siteHost)
-                                        .font(.system(size: 11, design: p.usesMonospacedMeta ? .monospaced : .default))
+                                        .font(.system(size: 11))
                                         .foregroundColor(p.textMuted)
                                         .lineLimit(1)
                                 }
@@ -923,10 +953,10 @@ public struct MainContainerView: View {
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 32)
-            .frame(maxWidth: 520, alignment: editorial ? .leading : .center)
+            .frame(maxWidth: 520, alignment: .center)
             .frame(maxWidth: .infinity)
         }
-        .background(p.style == .classicDefault ? p.chatBg : p.bg)
+        .background(p.chatBg)
     }
 
     private func returnToHomeButton(palette p: ThemePalette) -> some View {
@@ -962,41 +992,57 @@ public struct MainContainerView: View {
 
     private func downloadBanner(dl: MediaDownloadManager.ActiveDownload, palette p: ThemePalette) -> some View {
         let zh = Strings.isZh(state.languagePref)
+        let speedSuffix = dl.bytesPerSecond > 0 ? " · \(MediaDownloadManager.formatSpeed(dl.bytesPerSecond))" : ""
+        let savedSizeSuffix = dl.downloadedBytes > 0 ? " · \(MediaDownloadManager.formatByteCount(dl.downloadedBytes))" : ""
         return HStack(spacing: 10) {
-            Image(systemName: dl.errorMessage != nil ? "exclamationmark.triangle.fill" : (dl.isFinished ? "checkmark.circle.fill" : "arrow.down.circle.fill"))
-                .foregroundColor(dl.errorMessage != nil ? .red : (dl.isFinished ? p.green : p.blue))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(dl.fileName)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(p.textPrimary)
-                    .lineLimit(1)
-                if let err = dl.errorMessage {
-                    Text(err).font(.system(size: 11)).foregroundColor(.red).lineLimit(1)
-                } else if dl.isFinished {
-                    Text(dl.isSavedToPhotos
-                         ? Strings.t("已保存到相册", "Saved to Photos", langPref: state.languagePref)
-                         : Strings.t("已保存到文件 (网页多开)", "Saved to Files", langPref: state.languagePref))
-                        .font(.system(size: 11))
-                        .foregroundColor(p.textMuted)
-                } else if dl.totalBytes > 0 {
-                    ProgressView(value: dl.progress).tint(p.blue)
-                    Text("\(MediaDownloadManager.formatByteCount(dl.downloadedBytes)) / \(MediaDownloadManager.formatByteCount(dl.totalBytes)) (\(Int(dl.progress * 100))%)")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(p.textMuted)
-                        .lineLimit(1)
-                } else if dl.downloadedBytes > 0 {
-                    Text(zh
-                         ? "正在下载… \(MediaDownloadManager.formatByteCount(dl.downloadedBytes))"
-                         : "Downloading… \(MediaDownloadManager.formatByteCount(dl.downloadedBytes))")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(p.textMuted)
-                } else {
-                    Text(Strings.t("正在下载…", "Downloading…", langPref: state.languagePref))
-                        .font(.system(size: 11))
-                        .foregroundColor(p.textMuted)
+            Button {
+                state.downloadManager.cancelAutoDismiss()
+                state.showDownloadsSheet = true
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: dl.errorMessage != nil ? "exclamationmark.triangle.fill" : (dl.isFinished ? "checkmark.circle.fill" : "arrow.down.circle.fill"))
+                        .foregroundColor(dl.errorMessage != nil ? .red : (dl.isFinished ? p.green : p.blue))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(dl.fileName)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(p.textPrimary)
+                            .lineLimit(1)
+                        if let err = dl.errorMessage {
+                            Text(err).font(.system(size: 11)).foregroundColor(.red).lineLimit(1)
+                        } else if dl.isFinished {
+                            Text((dl.isSavedToPhotos
+                                  ? Strings.t("已保存到相册", "Saved to Photos", langPref: state.languagePref)
+                                  : Strings.t("已保存到文件 (点击查看)", "Saved to Files (Tap)", langPref: state.languagePref))
+                                 + savedSizeSuffix)
+                                .font(.system(size: 11))
+                                .foregroundColor(p.textMuted)
+                                .lineLimit(1)
+                        } else if dl.totalBytes > 0 {
+                            ProgressView(value: dl.progress).tint(p.blue)
+                            Text("\(MediaDownloadManager.formatByteCount(dl.downloadedBytes)) / \(MediaDownloadManager.formatByteCount(dl.totalBytes)) (\(Int(dl.progress * 100))%)\(speedSuffix)")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(p.textMuted)
+                                .lineLimit(1)
+                        } else if dl.downloadedBytes > 0 {
+                            Text((zh
+                                  ? "正在下载… \(MediaDownloadManager.formatByteCount(dl.downloadedBytes))"
+                                  : "Downloading… \(MediaDownloadManager.formatByteCount(dl.downloadedBytes))")
+                                 + speedSuffix)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(p.textMuted)
+                                .lineLimit(1)
+                        } else {
+                            Text(Strings.t("正在下载…（点击查看）", "Downloading… (Tap)", langPref: state.languagePref))
+                                .font(.system(size: 11))
+                                .foregroundColor(p.textMuted)
+                        }
+                    }
+                    Spacer(minLength: 4)
                 }
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: 4)
+            .buttonStyle(.plain)
+
             if !dl.isFinished {
                 Button(Strings.t("取消", "Cancel", langPref: state.languagePref)) {
                     state.downloadManager.cancel(token: dl.id)

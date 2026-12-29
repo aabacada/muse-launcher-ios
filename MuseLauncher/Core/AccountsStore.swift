@@ -75,7 +75,6 @@ public final class AccountsStore {
     private static let keyCurrentId = "accounts.current_id"
     private static let keyFullscreen = "settings.fullscreen"
     private static let keyThemeMode = "settings.theme_mode" // "system" | "light" | "dark"
-    private static let keyUIStyle = "settings.ui_style" // "default" | "liquid_glass" | "hig_classic" | "cupertino_pro" | "apple_paper"
     private static let keyLanguage = "settings.language" // "system" | "zh" | "en"
     private static let keyAutoApprove = "settings.auto_approve_level"
     private static let keyTaskBoard = "settings.task_board_enabled"
@@ -562,11 +561,6 @@ public final class AccountsStore {
     public var themeMode: String {
         get { kv.string(forKey: Self.keyThemeMode) ?? "system" }
         set { kv.set(newValue, forKey: Self.keyThemeMode) }
-    }
-
-    public var uiStyle: String {
-        get { AppUIStyle.normalize(kv.string(forKey: Self.keyUIStyle)).rawValue }
-        set { kv.set(AppUIStyle.normalize(newValue).rawValue, forKey: Self.keyUIStyle) }
     }
 
     public var languagePref: String {

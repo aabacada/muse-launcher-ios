@@ -37,7 +37,7 @@ public struct AccountDrawerView: View {
                         .frame(width: 32, height: 32)
                         .background(
                             RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
-                                .fill(p.style == .classicDefault ? .clear : p.fillTertiary)
+                                .fill(Color.clear)
                         )
                 }
                 .buttonStyle(ApplePressButtonStyle())
@@ -54,7 +54,7 @@ public struct AccountDrawerView: View {
                         .frame(width: 32, height: 32)
                         .background(
                             RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
-                                .fill(p.style == .classicDefault ? .clear : p.fillTertiary)
+                                .fill(Color.clear)
                         )
                 }
                 .buttonStyle(ApplePressButtonStyle())
@@ -85,11 +85,11 @@ public struct AccountDrawerView: View {
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
-                    .fill(p.style == .classicDefault ? p.inputBg : p.fillTertiary)
+                    .fill(p.inputBg)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
-                    .stroke(p.line, lineWidth: p.style == .classicDefault ? 1 : 0)
+                    .stroke(p.line, lineWidth: 1)
             )
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
@@ -170,7 +170,7 @@ public struct AccountDrawerView: View {
                                 Spacer()
                                 if !ungrouped.isEmpty {
                                     Text("\(ungrouped.count)")
-                                        .font(.system(size: 11, design: p.usesMonospacedMeta ? .monospaced : .default))
+                                        .font(.system(size: 11))
                                         .foregroundColor(p.textDim)
                                 }
                             }
@@ -333,29 +333,38 @@ public struct AccountDrawerView: View {
             Rectangle().fill(p.line).frame(height: 0.5)
 
             // Bottom module hub bar
-            HStack(spacing: 0) {
-                drawerToolButton(icon: "checklist", label: zh ? "任务" : "Tasks", palette: p) {
-                    state.isDrawerOpen = false
-                    state.showTaskBoard = true
+            VStack(spacing: 4) {
+                HStack(spacing: 0) {
+                    drawerToolButton(icon: "checklist", label: zh ? "任务" : "Tasks", palette: p) {
+                        state.isDrawerOpen = false
+                        state.showTaskBoard = true
+                    }
+                    drawerToolButton(icon: "folder.badge.person.crop", label: zh ? "共享区" : "Spaces", palette: p) {
+                        state.isDrawerOpen = false
+                        state.showSharedSpaces = true
+                    }
+                    drawerToolButton(icon: "point.3.connected.trianglepath.dotted", label: zh ? "工作流" : "Flow", palette: p) {
+                        state.isDrawerOpen = false
+                        state.showWorkflows = true
+                    }
+                    drawerToolButton(icon: "puzzlepiece.extension", label: zh ? "插件" : "Plugins", palette: p) {
+                        state.isDrawerOpen = false
+                        state.showPlugins = true
+                    }
+                    drawerToolButton(icon: "gearshape.fill", label: zh ? "设置" : "Settings", palette: p) {
+                        state.isDrawerOpen = false
+                        state.showGlobalSettings = true
+                    }
                 }
-                drawerToolButton(icon: "folder.badge.person.crop", label: zh ? "共享区" : "Spaces", palette: p) {
-                    state.isDrawerOpen = false
-                    state.showSharedSpaces = true
-                }
-                drawerToolButton(icon: "point.3.connected.trianglepath.dotted", label: zh ? "工作流" : "Flow", palette: p) {
-                    state.isDrawerOpen = false
-                    state.showWorkflows = true
-                }
-                drawerToolButton(icon: "puzzlepiece.extension", label: zh ? "插件" : "Plugins", palette: p) {
-                    state.isDrawerOpen = false
-                    state.showPlugins = true
-                }
-                drawerToolButton(icon: "gearshape.fill", label: zh ? "设置" : "Settings", palette: p) {
-                    state.isDrawerOpen = false
-                    state.showGlobalSettings = true
-                }
+                .padding(.top, 8)
+                .padding(.bottom, 2)
+
+                Text("网页多开 v\(AppUpdateHelper.currentAppVersion())")
+                    .font(.system(size: 10.5, weight: .regular, design: .monospaced))
+                    .foregroundColor(p.textDim)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.bottom, 6)
             }
-            .padding(.vertical, 8)
             .background(AppleChromeBackground(palette: p, surface: .rail, ignoresSafeAreaEdges: .bottom))
         }
         .background(AppleChromeBackground(palette: p, surface: .drawer, ignoresSafeAreaEdges: [.top, .bottom]))
@@ -621,7 +630,7 @@ public struct AccountDrawerView: View {
                         }
                         if !acct.tags.isEmpty {
                             Text("\(acct.siteHost) · \(acct.tags.joined(separator: " · "))")
-                                .font(.system(size: 11, design: p.usesMonospacedMeta ? .monospaced : .default))
+                                .font(.system(size: 11))
                                 .foregroundColor(p.textMuted)
                                 .lineLimit(1)
                         } else {
@@ -635,7 +644,7 @@ public struct AccountDrawerView: View {
                                      : (zh ? "未登录" : "Signed out"))
                                     .foregroundColor(acct.logged ? p.green : p.textDim)
                             }
-                            .font(.system(size: 11, design: p.usesMonospacedMeta ? .monospaced : .default))
+                            .font(.system(size: 11))
                             .lineLimit(1)
                         }
                     }

@@ -5,7 +5,6 @@ import UniformTypeIdentifiers
 public struct GlobalSettingsView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var autoApprove: Int = 0
     @State private var taskBoardEnabled = false
@@ -230,8 +229,7 @@ public struct GlobalSettingsView: View {
                 }
 
                 Section(
-                    header: Text(zh ? "外观与语言" : "Appearance & Language"),
-                    footer: Text(state.uiStyle.summary(zh: zh))
+                    header: Text(zh ? "外观与语言" : "Appearance & Language")
                 ) {
                     Picker(zh ? "外观主题" : "Theme", selection: Binding(
                         get: { state.themeMode },
@@ -241,82 +239,6 @@ public struct GlobalSettingsView: View {
                         Text(zh ? "日间模式" : "Light").tag("light")
                         Text(zh ? "夜间模式" : "Dark").tag("dark")
                     }
-
-                    Picker(zh ? "界面风格" : "UI Style", selection: Binding(
-                        get: { state.uiStyle },
-                        set: { state.setUIStyle($0) }
-                    )) {
-                        ForEach(AppUIStyle.allCases) { style in
-                            Text(style.displayName(zh: zh)).tag(style)
-                        }
-                    }
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(AppUIStyle.allCases) { style in
-                                let preview = ThemePalette.palette(for: style, isDark: state.effectiveIsDark)
-                                let selected = state.uiStyle == style
-                                Button {
-                                    withAnimation(preview.springAnimation(reduceMotion: reduceMotion)) {
-                                        state.setUIStyle(style)
-                                    }
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        ZStack(alignment: .topLeading) {
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .fill(preview.bg)
-                                                .frame(width: 78, height: 48)
-                                                .overlay(
-                                                    HStack(spacing: 0) {
-                                                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                                            .fill(preview.railBg)
-                                                            .frame(width: 14)
-                                                            .overlay(alignment: .top) {
-                                                                Circle()
-                                                                    .fill(preview.blue)
-                                                                    .frame(width: 6, height: 6)
-                                                                    .padding(.top, 6)
-                                                            }
-                                                        VStack(alignment: .leading, spacing: 4) {
-                                                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                                                .fill(preview.groupedBg)
-                                                                .frame(height: 14)
-                                                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                                                .fill(preview.rowActive)
-                                                                .frame(width: 40, height: 8)
-                                                            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                                                                .fill(preview.groupedBg)
-                                                                .frame(height: 10)
-                                                        }
-                                                        .padding(5)
-                                                    }
-                                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                                )
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                        .strokeBorder(selected ? preview.blue : preview.line, lineWidth: selected ? 1.8 : 0.6)
-                                                )
-                                            if selected {
-                                                Image(systemName: "checkmark.circle.fill")
-                                                    .font(.system(size: 13))
-                                                    .foregroundColor(preview.blue)
-                                                    .background(Circle().fill(preview.groupedBg))
-                                                    .offset(x: 62, y: -4)
-                                            }
-                                        }
-                                        Text(style.shortName(zh: zh))
-                                            .font(.system(size: 11, weight: selected ? .semibold : .regular))
-                                            .foregroundColor(selected ? state.palette.blue : state.palette.textPrimary)
-                                            .lineLimit(1)
-                                    }
-                                    .padding(.vertical, 4)
-                                }
-                                .buttonStyle(ApplePressButtonStyle())
-                            }
-                        }
-                        .padding(.horizontal, 2)
-                    }
-                    .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
 
                     Picker(zh ? "界面语言" : "Language", selection: Binding(
                         get: { state.languagePref },

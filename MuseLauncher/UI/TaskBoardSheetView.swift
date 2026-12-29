@@ -67,7 +67,7 @@ public struct TaskBoardSheetView: View {
                     .appleFormSurface(palette: state.palette)
                 }
             }
-            .background(state.palette.style == .classicDefault ? Color.clear : state.palette.bg)
+            .background(Color.clear)
             .navigationTitle(zh ? "跨账号任务面板" : "Task Board")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
