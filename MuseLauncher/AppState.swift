@@ -33,6 +33,7 @@ public final class AppState: ObservableObject {
     @Published public var isDrawerOpen: Bool = false
     @Published public var searchQuery: String = ""
     @Published public var themeMode: String = "system"
+    @Published public var uiStyle: AppUIStyle = .classicDefault
     @Published public var languagePref: String = "system"
     @Published public var systemColorScheme: ColorScheme = .light
 
@@ -101,7 +102,7 @@ public final class AppState: ObservableObject {
     }
 
     public var palette: ThemePalette {
-        effectiveIsDark ? .dark : .light
+        ThemePalette.palette(for: uiStyle, isDark: effectiveIsDark)
     }
 
     public var currentAccount: Account? {
@@ -128,6 +129,7 @@ public final class AppState: ObservableObject {
         self.blockWebRTC = store.blockWebRTC
         self.isFullscreen = store.isFullscreen
         self.themeMode = store.themeMode
+        self.uiStyle = AppUIStyle.normalize(store.uiStyle)
         self.languagePref = store.languagePref
         self.startupMode = store.startupMode
         self.startupAccountId = store.startupAccountId
@@ -272,6 +274,9 @@ public final class AppState: ObservableObject {
         let oldHomeURL = old?.homeURL
         store.updateAccount(updated)
         accounts = store.accounts
+        if let newGid = updated.groupId, !newGid.isEmpty, newGid != old?.groupId {
+            expandedGroupIds.insert(newGid)
+        }
         let runtimeChanged = EmbeddedProxyRuntime.shared.sync(accounts: accounts)
         if oldProxy != updated.proxy || runtimeChanged {
             webViewPool.destroyWebView(forAccountId: updated.id)
@@ -317,12 +322,17 @@ public final class AppState: ObservableObject {
     }
 
     public func reorderAccount(id: Int64, action: AccountsStore.ReorderAction) {
-        store.reorderAccount(id: id, toPosition: action)
+        store.reorderAccountWithinScope(id: id, toPosition: action)
         accounts = store.accounts
     }
 
     public func moveAccounts(fromOffsets: IndexSet, toOffset: Int) {
         store.moveAccount(fromOffsets: fromOffsets, toOffset: toOffset)
+        accounts = store.accounts
+    }
+
+    public func moveAccounts(inGroupId groupId: String?, fromOffsets source: IndexSet, toOffset destination: Int) {
+        store.moveAccountsInScope(groupId: groupId, fromOffsets: source, toOffset: destination)
         accounts = store.accounts
     }
 
@@ -350,6 +360,11 @@ public final class AppState: ObservableObject {
         themeMode = mode
         store.themeMode = mode
         webViewPool.syncThemeToAll(isDark: effectiveIsDark)
+    }
+
+    public func setUIStyle(_ style: AppUIStyle) {
+        uiStyle = style
+        store.uiStyle = style.rawValue
     }
 
     public func setLanguage(_ pref: String) {
@@ -515,15 +530,35 @@ public final class AppState: ObservableObject {
     }
 
     public func accounts(inGroupId groupId: String) -> [Account] {
-        accounts.filter { $0.groupId == groupId }
+        store.accounts(inGroupId: groupId, matching: "")
+    }
+
+    public func filteredAccounts(inGroupId groupId: String) -> [Account] {
+        store.accounts(inGroupId: groupId, matching: searchQuery)
     }
 
     public func ungroupedAccounts() -> [Account] {
-        let validIds = Set(accountGroups.map(\.id))
-        return accounts.filter { acct in
-            guard let gid = acct.groupId else { return true }
-            return !validIds.contains(gid)
+        store.ungroupedAccounts(matching: "")
+    }
+
+    public func filteredUngroupedAccounts() -> [Account] {
+        store.ungroupedAccounts(matching: searchQuery)
+    }
+
+    public func visibleGroupsForDrawer() -> [AccountGroup] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return accountGroups }
+        return accountGroups.filter { group in
+            group.name.lowercased().contains(q) || !filteredAccounts(inGroupId: group.id).isEmpty
         }
+    }
+
+    public func displayedMembersForDrawer(group: AccountGroup) -> [Account] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return accounts(inGroupId: group.id) }
+        let matched = filteredAccounts(inGroupId: group.id)
+        if !matched.isEmpty { return matched }
+        return accounts(inGroupId: group.id)
     }
 
     public func groupHasUnreadNotification(_ groupId: String) -> Bool {
@@ -559,10 +594,15 @@ public final class AppState: ObservableObject {
         accountGroups = store.groups
     }
 
+    public func reorderAccountGroup(id: String, action: AccountsStore.ReorderAction) {
+        store.reorderGroup(id: id, toPosition: action)
+        accountGroups = store.groups
+    }
+
     public func assignAccountToGroup(accountId: Int64, groupId: String?) {
         store.assignAccount(id: accountId, toGroupId: groupId)
         accounts = store.accounts
-        if let gid = groupId, !gid.isEmpty, accountId == currentAccountId {
+        if let gid = groupId?.trimmingCharacters(in: .whitespacesAndNewlines), !gid.isEmpty {
             expandedGroupIds.insert(gid)
         }
     }

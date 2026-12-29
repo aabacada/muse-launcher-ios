@@ -69,7 +69,7 @@ public struct AddAccountSheetView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "character.book.closed")
                                 .font(.caption)
-                                .foregroundColor(.blue)
+                                .foregroundColor(state.palette.blue)
                             Text(zh ? "将自动应用 Antigravity-Hans 简体中文汉化（可在设置或地址栏「⋮」菜单切换）" : "Antigravity-Hans Chinese translation applies automatically (toggle in settings or the address bar ⋮ menu).")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
@@ -78,7 +78,7 @@ public struct AddAccountSheetView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "character.book.closed")
                                 .font(.caption)
-                                .foregroundColor(.blue)
+                                .foregroundColor(state.palette.blue)
                             Text(zh ? "将自动应用 GitHub 完整简体中文汉化（避开代码区与 README，可在地址栏「⋮」菜单切换）" : "Full GitHub Chinese translation applies automatically (skips code and README; toggle in the address bar ⋮ menu).")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
@@ -118,6 +118,7 @@ public struct AddAccountSheetView: View {
 
                     if !currentProxy.isEmpty {
                         Toggle(zh ? "继承当前账号的代理配置" : "Inherit current account proxy", isOn: $inheritProxy)
+                            .tint(state.palette.green)
                     }
                 }
 
@@ -129,6 +130,7 @@ public struct AddAccountSheetView: View {
                     }
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(zh ? "新建多开账号" : "New Account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -176,9 +178,9 @@ public struct AddAccountSheetView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .foregroundColor(selected ? .white : .primary)
+            .foregroundColor(selected ? state.palette.accentText : state.palette.textPrimary)
             .background(
-                Capsule().fill(selected ? state.palette.blue : Color.secondary.opacity(0.14))
+                Capsule().fill(selected ? state.palette.blue : state.palette.fillTertiary)
             )
         }
         .buttonStyle(.plain)

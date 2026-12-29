@@ -84,6 +84,7 @@ public struct PluginsView: View {
                     }
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(zh ? "扩展插件" : "Plugins")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -54,11 +54,12 @@ public struct SharedSpaceView: View {
                                     showShare = true
                                 }
                             } label: { Label(zh ? "导出" : "Export", systemImage: "square.and.arrow.up") }
-                            .tint(.blue)
+                            .tint(state.palette.blue)
                         }
                     }
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(zh ? "跨账号共享区" : "Shared Spaces")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -90,6 +91,7 @@ public struct SharedSpaceView: View {
                             }
                         }
                     }
+                    .appleFormSurface(palette: state.palette)
                     .navigationTitle(zh ? "新建共享项目" : "New Space")
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) { Button(zh ? "取消" : "Cancel") { showCreate = false } }
@@ -102,6 +104,7 @@ public struct SharedSpaceView: View {
                         }
                     }
                 }
+                .appleSheetChrome(palette: state.palette)
             }
             .sheet(item: $activeSpace) { ws in
                 NavigationStack {
@@ -125,6 +128,7 @@ public struct SharedSpaceView: View {
                             }
                         }
                     }
+                    .appleFormSurface(palette: state.palette)
                     .navigationTitle(ws.name)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
@@ -132,6 +136,7 @@ public struct SharedSpaceView: View {
                         }
                     }
                 }
+                .appleSheetChrome(palette: state.palette)
             }
             .fileImporter(isPresented: $showImport, allowedContentTypes: [.zip]) { res in
                 if case .success(let url) = res {
@@ -191,6 +196,7 @@ public struct WorkflowView: View {
                     }
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(zh ? "联合工作流" : "Workflows")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -219,6 +225,7 @@ public struct WorkflowView: View {
                     reload()
                 }
                 .environmentObject(state)
+                .appleSheetChrome(palette: state.palette)
             }
         }
     }
@@ -244,7 +251,7 @@ private struct WorkflowDetailView: View {
                             Text(node.title).font(.subheadline.weight(.semibold))
                             Spacer()
                             Text(node.status.rawValue).font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Capsule().fill(Color.blue.opacity(0.15))).foregroundColor(.blue)
+                                .background(Capsule().fill(state.palette.rowActive)).foregroundColor(state.palette.blue)
                         }
                         if node.status == .ready || node.status == .rework {
                             Button(zh ? "分派到当前账号执行" : "Dispatch to Active Account") {
@@ -272,6 +279,7 @@ private struct WorkflowDetailView: View {
                     .padding(.vertical, 2)
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(workflow.name)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

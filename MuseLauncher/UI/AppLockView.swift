@@ -19,8 +19,15 @@ public struct AppLockOverlayView: View {
 
             VStack(spacing: 18) {
                 Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 52))
+                    .font(.system(size: p.style == .classicDefault ? 52 : 34))
                     .foregroundColor(p.blue)
+                    .frame(width: p.style == .classicDefault ? 58 : 74, height: p.style == .classicDefault ? 58 : 74)
+                    .background {
+                        if p.style != .classicDefault {
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .fill(p.rowActive)
+                        }
+                    }
 
                 VStack(spacing: 6) {
                     Text(zh ? "网页多开" : "网页多开")
@@ -59,8 +66,14 @@ public struct AppLockOverlayView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: 12).fill(p.inputBg))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(errorMessage != nil ? Color.red : p.line, lineWidth: 1))
+                .background(
+                    RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
+                        .fill(p.style == .classicDefault ? p.inputBg : p.groupedBg)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
+                        .stroke(errorMessage != nil ? Color.red : p.line, lineWidth: errorMessage != nil ? 1 : p.cardStrokeWidth)
+                )
                 .frame(maxWidth: 320)
 
                 if !state.appLockHint.isEmpty {
@@ -74,8 +87,10 @@ public struct AppLockOverlayView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(p.cardBg))
-                    .overlay(Capsule().stroke(p.line, lineWidth: 0.8))
+                    .background(Capsule().fill(p.style == .classicDefault ? p.cardBg : p.fillTertiary))
+                    .overlay(
+                        Capsule().stroke(p.line, lineWidth: p.cardStrokeWidth > 0 ? 0.6 : 0)
+                    )
                 }
 
                 if let errorMessage {
@@ -89,11 +104,12 @@ public struct AppLockOverlayView: View {
                 } label: {
                     Text(zh ? "解锁" : "Unlock")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(p.accentText)
                         .frame(maxWidth: 320)
                         .padding(.vertical, 12)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(p.blue))
+                        .background(RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous).fill(p.blue))
                 }
+                .buttonStyle(ApplePressButtonStyle())
                 .disabled(passwordInput.isEmpty)
             }
             .padding(.horizontal, 28)
@@ -191,6 +207,7 @@ public struct AppPasswordConfigSheet: View {
                     }
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(titleText(zh: zh))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

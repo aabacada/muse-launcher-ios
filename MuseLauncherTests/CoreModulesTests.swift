@@ -596,4 +596,94 @@ final class CoreModulesTests: XCTestCase {
         ]
         XCTAssertEqual(GitHubChineseHelper.pickReleaseZipAssetURL(from: assets), "https://example.com/chrome.zip")
     }
+
+    func testUIStyleDefaultPersistenceAndPaletteTokens() {
+        let kv = InMemoryKeyValueStore()
+        let store = AccountsStore(store: kv, useKeychain: false)
+        XCTAssertEqual(store.uiStyle, AppUIStyle.classicDefault.rawValue)
+        XCTAssertEqual(AppUIStyle.normalize(nil), .classicDefault)
+        XCTAssertEqual(AppUIStyle.normalize("unknown_future_style"), .classicDefault)
+
+        for style in AppUIStyle.allCases {
+            store.uiStyle = style.rawValue
+            let reloaded = AccountsStore(store: kv, useKeychain: false)
+            XCTAssertEqual(reloaded.uiStyle, style.rawValue)
+            XCTAssertEqual(AppUIStyle.normalize(reloaded.uiStyle), style)
+
+            let light = ThemePalette.palette(for: style, isDark: false)
+            let dark = ThemePalette.palette(for: style, isDark: true)
+            XCTAssertEqual(light.style, style)
+            XCTAssertEqual(dark.style, style)
+            XCTAssertFalse(light.isDark)
+            XCTAssertTrue(dark.isDark)
+            XCTAssertEqual(style.displayName(zh: true).isEmpty, false)
+            XCTAssertEqual(style.displayName(zh: false).isEmpty, false)
+            XCTAssertEqual(style.shortName(zh: true).isEmpty, false)
+            XCTAssertEqual(style.summary(zh: true).isEmpty, false)
+        }
+
+        // Verify distinct visual traits of the default & 4 Apple styles
+        XCTAssertFalse(ThemePalette.palette(for: .classicDefault, isDark: false).usesGlassChrome)
+        XCTAssertTrue(ThemePalette.palette(for: .liquidGlass, isDark: false).usesGlassChrome)
+        XCTAssertGreaterThan(ThemePalette.palette(for: .liquidGlass, isDark: false).drawerInset, 0)
+        XCTAssertEqual(ThemePalette.palette(for: .higClassic, isDark: false).cardStrokeWidth, 0)
+        XCTAssertTrue(ThemePalette.palette(for: .cupertinoPro, isDark: false).usesMonospacedMeta)
+        XCTAssertTrue(ThemePalette.palette(for: .applePaper, isDark: true).usesEditorialStartHeader)
+        XCTAssertGreaterThan(ThemePalette.palette(for: .applePaper, isDark: false).drawerInset, 0)
+    }
+
+    func testScopedAccountGroupingFilteringAndReordering() {
+        let kv = InMemoryKeyValueStore()
+        let store = AccountsStore(store: kv, useKeychain: false)
+        let firstDefaultId = store.accounts[0].id // ungrouped default "Muse 1"
+
+        let gAI = store.addGroup(name: "AI 矩阵", icon: "AI")
+        let gSocial = store.addGroup(name: "日常社交", icon: "社")
+
+        // Interleave accounts across groups and ungrouped
+        let a1 = store.addAccount(name: "Muse Pro", avatar: "M", tags: ["主力"], homeURL: "https://muse.ai/", groupId: gAI.id)
+        let s1 = store.addAccount(name: "X Feed", avatar: "X", tags: ["资讯"], homeURL: "https://x.com/", groupId: gSocial.id)
+        let u2 = store.addAccount(name: "Work Mail", avatar: "W", homeURL: "https://mail.work.io/")
+        let a2 = store.addAccount(name: "Antigravity Dev", avatar: "AG", tags: ["开发"], homeURL: "https://antigravity.google.com/", groupId: gAI.id)
+        let a3 = store.addAccount(name: "Claude Lab", avatar: "C", tags: ["研究"], homeURL: "https://claude.ai/", groupId: gAI.id)
+
+        // Partition check: grouped + ungrouped cover all accounts with zero overlap
+        let aiIds = store.accounts(inGroupId: gAI.id).map(\.id)
+        let socialIds = store.accounts(inGroupId: gSocial.id).map(\.id)
+        let ungroupedIds = store.ungroupedAccounts().map(\.id)
+        XCTAssertEqual(aiIds, [a1.id, a2.id, a3.id])
+        XCTAssertEqual(socialIds, [s1.id])
+        XCTAssertEqual(ungroupedIds, [firstDefaultId, u2.id])
+        XCTAssertEqual(Set(aiIds).intersection(ungroupedIds).count, 0)
+        XCTAssertEqual(Set(aiIds).intersection(socialIds).count, 0)
+
+        // Search filters inside groups and ungrouped cleanly
+        XCTAssertEqual(store.accounts(inGroupId: gAI.id, matching: "开发").map(\.id), [a2.id])
+        XCTAssertEqual(store.accounts(inGroupId: gSocial.id, matching: "开发").count, 0)
+        XCTAssertEqual(store.ungroupedAccounts(matching: "mail").map(\.id), [u2.id])
+
+        // Scoped reorder inside gAI leaves gSocial & ungrouped slots intact
+        store.reorderAccountWithinScope(id: a3.id, toPosition: .top)
+        XCTAssertEqual(store.accounts(inGroupId: gAI.id).map(\.id), [a3.id, a1.id, a2.id])
+        XCTAssertEqual(store.accounts(inGroupId: gSocial.id).map(\.id), [s1.id])
+        XCTAssertEqual(store.ungroupedAccounts().map(\.id), [firstDefaultId, u2.id])
+
+        store.reorderAccountWithinScope(id: a3.id, toPosition: .down)
+        XCTAssertEqual(store.accounts(inGroupId: gAI.id).map(\.id), [a1.id, a3.id, a2.id])
+
+        store.moveAccountsInScope(groupId: gAI.id, fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        XCTAssertEqual(store.accounts(inGroupId: gAI.id).map(\.id), [a2.id, a1.id, a3.id])
+
+        // Assign ungrouped account into gSocial and verify zero duplication
+        store.assignAccount(id: u2.id, toGroupId: gSocial.id)
+        XCTAssertEqual(store.accounts(inGroupId: gSocial.id).map(\.id), [s1.id, u2.id])
+        XCTAssertEqual(store.ungroupedAccounts().map(\.id), [firstDefaultId])
+
+        // Group reorder persists across reload
+        store.reorderGroup(id: gSocial.id, toPosition: .up)
+        let reloaded = AccountsStore(store: kv, useKeychain: false)
+        XCTAssertEqual(reloaded.groups.map(\.id), [gSocial.id, gAI.id])
+        XCTAssertEqual(reloaded.accounts(inGroupId: gAI.id).map(\.id), [a2.id, a1.id, a3.id])
+        XCTAssertEqual(reloaded.accounts(inGroupId: gSocial.id).map(\.id), [s1.id, u2.id])
+    }
 }

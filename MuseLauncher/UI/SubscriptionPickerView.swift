@@ -49,7 +49,7 @@ public struct SubscriptionPickerView: View {
                 if let banner = statusBanner {
                     HStack(spacing: 6) {
                         Image(systemName: statusIsError ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                            .foregroundColor(statusIsError ? .red : .blue)
+                            .foregroundColor(statusIsError ? .red : state.palette.blue)
                         Text(banner).font(.caption).foregroundColor(statusIsError ? .red : .primary)
                         Spacer()
                         Button { statusBanner = nil } label: {
@@ -58,7 +58,7 @@ public struct SubscriptionPickerView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7)
-                    .background(statusIsError ? Color.red.opacity(0.08) : Color.blue.opacity(0.08))
+                    .background(statusIsError ? Color.red.opacity(0.08) : state.palette.rowActive)
                 }
 
                 if batchTask != nil {
@@ -91,8 +91,10 @@ public struct SubscriptionPickerView: View {
                         nodeRow(node, zh: zh)
                     }
                     .listStyle(.plain)
+                    .appleFormSurface(palette: state.palette)
                 }
             }
+            .background(state.palette.style == .classicDefault ? Color.clear : state.palette.bg)
             .navigationTitle(onSelect != nil ? (zh ? "从订阅选节点" : "Pick Node") : (zh ? "代理订阅管理" : "Subscriptions"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -127,6 +129,7 @@ public struct SubscriptionPickerView: View {
             }
             .sheet(isPresented: $showAddSheet) {
                 addSubscriptionSheet(zh: zh)
+                    .appleSheetChrome(palette: state.palette)
             }
             .confirmationDialog(
                 zh ? "删除订阅「\(deleteSubTarget?.name ?? "")」？" : "Delete \"\(deleteSubTarget?.name ?? "")\"?",
@@ -188,8 +191,8 @@ public struct SubscriptionPickerView: View {
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(Capsule().fill(selectedSubId == sub.id ? Color.blue : Color.secondary.opacity(0.14)))
-                    .foregroundColor(selectedSubId == sub.id ? .white : .primary)
+                    .background(Capsule().fill(selectedSubId == sub.id ? state.palette.blue : state.palette.fillTertiary))
+                    .foregroundColor(selectedSubId == sub.id ? state.palette.accentText : state.palette.textPrimary)
                 }
             }
             .padding(.horizontal, 12)
@@ -214,8 +217,14 @@ public struct SubscriptionPickerView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 10).fill(state.palette.inputBg))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(state.palette.line, lineWidth: 1))
+            .background(
+                RoundedRectangle(cornerRadius: state.palette.controlRadius, style: .continuous)
+                    .fill(state.palette.style == .classicDefault ? state.palette.inputBg : state.palette.fillTertiary)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: state.palette.controlRadius, style: .continuous)
+                    .stroke(state.palette.line, lineWidth: state.palette.style == .classicDefault ? 1 : 0)
+            )
 
             HStack(spacing: 12) {
                 Toggle(zh ? "仅看可用" : "Working only", isOn: $onlyAvailable)
@@ -313,8 +322,8 @@ public struct SubscriptionPickerView: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Capsule().fill(active ? Color.blue : Color.secondary.opacity(0.14)))
-                .foregroundColor(active ? .white : .primary)
+                .background(Capsule().fill(active ? state.palette.blue : state.palette.fillTertiary))
+                .foregroundColor(active ? state.palette.accentText : state.palette.textPrimary)
         }
     }
 
@@ -336,8 +345,10 @@ public struct SubscriptionPickerView: View {
                         Label(zh ? "粘贴剪贴板链接" : "Paste from Clipboard", systemImage: "doc.on.clipboard")
                     }
                     Toggle(zh ? "强制直连拉取（不借用当前账号代理）" : "Force direct fetch", isOn: $newSubForceDirect)
+                        .tint(state.palette.green)
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(zh ? "添加订阅链接" : "Add Subscription")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

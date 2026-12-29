@@ -126,6 +126,7 @@ public struct BookmarksSheetView: View {
                     }
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(zh ? "全局书签" : "Bookmarks")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -152,10 +153,12 @@ public struct BookmarksSheetView: View {
             .sheet(isPresented: $showAddEditor) {
                 BookmarkEditorSheet(existing: nil)
                     .environmentObject(state)
+                    .appleSheetChrome(palette: state.palette)
             }
             .sheet(item: $editingBookmark) { bm in
                 BookmarkEditorSheet(existing: bm)
                     .environmentObject(state)
+                    .appleSheetChrome(palette: state.palette)
             }
         }
         .presentationDetents([.medium, .large])
@@ -197,6 +200,7 @@ private struct BookmarkEditorSheet: View {
                     }
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(existing == nil ? (zh ? "新建书签" : "New Bookmark") : (zh ? "编辑书签" : "Edit Bookmark"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

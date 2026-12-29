@@ -64,8 +64,10 @@ public struct TaskBoardSheetView: View {
                             }
                         }
                     }
+                    .appleFormSurface(palette: state.palette)
                 }
             }
+            .background(state.palette.style == .classicDefault ? Color.clear : state.palette.bg)
             .navigationTitle(zh ? "跨账号任务面板" : "Task Board")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -86,7 +88,7 @@ public struct TaskBoardSheetView: View {
 
     private func badgeColor(_ st: TaskBoardStore.State) -> Color {
         switch st {
-        case .running: return .blue
+        case .running: return state.palette.blue
         case .needsReview: return .orange
         case .completed: return .green
         }

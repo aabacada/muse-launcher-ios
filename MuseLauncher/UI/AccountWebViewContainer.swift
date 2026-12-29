@@ -284,6 +284,7 @@ public struct AccountWebViewContainer: UIViewRepresentable {
 
 /// Reusable square/rounded avatar view supporting custom PNG/SVG images or 1–2 char/Emoji text.
 public struct AvatarBadgeView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public let account: Account
     public let size: CGFloat
     public let palette: ThemePalette
@@ -305,37 +306,38 @@ public struct AvatarBadgeView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.5)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(palette.cardBg)
+                        .background(palette.groupedBg)
                 }
             }
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                    .stroke(palette.line, lineWidth: 1)
+                    .stroke(palette.line, lineWidth: palette.cardStrokeWidth > 0 ? palette.cardStrokeWidth : 0.5)
             )
 
             if showLoginDot {
                 let dotColor = hasNotification ? palette.yellow : (account.logged ? palette.green : palette.dotOff)
                 let dotSize = max(8, size * 0.24)
+                let shouldPulse = hasNotification && !reduceMotion
                 Circle()
                     .fill(dotColor)
                     .frame(width: dotSize, height: dotSize)
                     .overlay(Circle().stroke(palette.railBg, lineWidth: 1.5))
-                    .scaleEffect(hasNotification && pulse ? 1.12 : (hasNotification ? 0.92 : 1.0))
-                    .opacity(hasNotification && pulse ? 0.55 : 1.0)
+                    .scaleEffect(shouldPulse && pulse ? 1.12 : (shouldPulse ? 0.92 : 1.0))
+                    .opacity(shouldPulse && pulse ? 0.55 : 1.0)
                     .animation(
-                        hasNotification
+                        shouldPulse
                             ? .easeInOut(duration: 0.95).repeatForever(autoreverses: true)
                             : .default,
                         value: pulse
                     )
                     .offset(x: 2, y: 2)
                     .onAppear {
-                        pulse = hasNotification
+                        pulse = shouldPulse
                     }
                     .onChange(of: hasNotification) { _, active in
-                        pulse = active
+                        pulse = active && !reduceMotion
                     }
             }
         }

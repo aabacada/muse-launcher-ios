@@ -75,6 +75,7 @@ public final class AccountsStore {
     private static let keyCurrentId = "accounts.current_id"
     private static let keyFullscreen = "settings.fullscreen"
     private static let keyThemeMode = "settings.theme_mode" // "system" | "light" | "dark"
+    private static let keyUIStyle = "settings.ui_style" // "default" | "liquid_glass" | "hig_classic" | "cupertino_pro" | "apple_paper"
     private static let keyLanguage = "settings.language" // "system" | "zh" | "en"
     private static let keyAutoApprove = "settings.auto_approve_level"
     private static let keyTaskBoard = "settings.task_board_enabled"
@@ -232,6 +233,83 @@ public final class AccountsStore {
             accounts[idx].groupId = nil
         }
         saveList()
+    }
+
+    public func reorderGroup(id: String, toPosition action: ReorderAction) {
+        guard let idx = groups.firstIndex(where: { $0.id == id }) else { return }
+        let item = groups.remove(at: idx)
+        let target: Int
+        switch action {
+        case .up: target = max(0, idx - 1)
+        case .down: target = min(groups.count, idx + 1)
+        case .top: target = 0
+        case .bottom: target = groups.count
+        }
+        groups.insert(item, at: target)
+        saveGroups()
+    }
+
+    private func normalizedScopeGroupId(for rawGroupId: String?) -> String? {
+        guard let gid = rawGroupId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !gid.isEmpty,
+              groups.contains(where: { $0.id == gid }) else {
+            return nil
+        }
+        return gid
+    }
+
+    public func reorderAccountWithinScope(id: Int64, toPosition action: ReorderAction) {
+        guard let globalIdx = accounts.firstIndex(where: { $0.id == id }) else { return }
+        let scopeId = normalizedScopeGroupId(for: accounts[globalIdx].groupId)
+        let slotIndices = accounts.indices.filter {
+            normalizedScopeGroupId(for: accounts[$0].groupId) == scopeId
+        }
+        guard let pos = slotIndices.firstIndex(of: globalIdx) else { return }
+        var scopedItems = slotIndices.map { accounts[$0] }
+        let moving = scopedItems.remove(at: pos)
+        let target: Int
+        switch action {
+        case .up: target = max(0, pos - 1)
+        case .down: target = min(scopedItems.count, pos + 1)
+        case .top: target = 0
+        case .bottom: target = scopedItems.count
+        }
+        scopedItems.insert(moving, at: target)
+        for (slot, acct) in zip(slotIndices, scopedItems) {
+            accounts[slot] = acct
+        }
+        saveList()
+    }
+
+    public func moveAccountsInScope(groupId: String?, fromOffsets source: IndexSet, toOffset destination: Int) {
+        let scopeId = normalizedScopeGroupId(for: groupId)
+        let slotIndices = accounts.indices.filter {
+            normalizedScopeGroupId(for: accounts[$0].groupId) == scopeId
+        }
+        var scopedItems = slotIndices.map { accounts[$0] }
+        let moving = source.sorted().map { scopedItems[$0] }
+        for index in source.sorted(by: >) {
+            scopedItems.remove(at: index)
+        }
+        let adjusted = destination - source.filter { $0 < destination }.count
+        let clamped = max(0, min(adjusted, scopedItems.count))
+        scopedItems.insert(contentsOf: moving, at: clamped)
+        for (slot, acct) in zip(slotIndices, scopedItems) {
+            accounts[slot] = acct
+        }
+        saveList()
+    }
+
+    public func accounts(inGroupId groupId: String, matching query: String = "") -> [Account] {
+        filteredAccounts(query: query).filter { $0.groupId == groupId }
+    }
+
+    public func ungroupedAccounts(matching query: String = "") -> [Account] {
+        let validIds = Set(groups.map(\.id))
+        return filteredAccounts(query: query).filter { acct in
+            guard let gid = acct.groupId, !gid.isEmpty else { return true }
+            return !validIds.contains(gid)
+        }
     }
 
     private func unsealAll(_ list: [Account]) -> [Account] {
@@ -484,6 +562,11 @@ public final class AccountsStore {
     public var themeMode: String {
         get { kv.string(forKey: Self.keyThemeMode) ?? "system" }
         set { kv.set(newValue, forKey: Self.keyThemeMode) }
+    }
+
+    public var uiStyle: String {
+        get { AppUIStyle.normalize(kv.string(forKey: Self.keyUIStyle)).rawValue }
+        set { kv.set(AppUIStyle.normalize(newValue).rawValue, forKey: Self.keyUIStyle) }
     }
 
     public var languagePref: String {

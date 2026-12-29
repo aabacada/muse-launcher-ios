@@ -92,8 +92,8 @@ public struct AccountConfigView: View {
                                         .font(.caption.weight(.semibold))
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 5)
-                                        .foregroundColor(active ? .white : .primary)
-                                        .background(Capsule().fill(active ? state.palette.blue : Color.secondary.opacity(0.14)))
+                                        .foregroundColor(active ? state.palette.accentText : state.palette.textPrimary)
+                                        .background(Capsule().fill(active ? state.palette.blue : state.palette.fillTertiary))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -154,7 +154,7 @@ public struct AccountConfigView: View {
                         case .success(let node):
                             HStack(spacing: 6) {
                                 Image(systemName: "shield.lefthalf.filled")
-                                    .foregroundColor(.blue)
+                                    .foregroundColor(state.palette.blue)
                                 Text(node.displaySummary)
                                     .font(.caption2.weight(.medium))
                                     .foregroundColor(.secondary)
@@ -268,6 +268,7 @@ public struct AccountConfigView: View {
                     }
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(zh ? "账号配置" : "Account Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -303,6 +304,7 @@ public struct AccountConfigView: View {
                     }
                 }
                 .environmentObject(state)
+                .appleSheetChrome(palette: state.palette)
             }
             .fileImporter(isPresented: $showSVGPicker, allowedContentTypes: [.svg]) { result in
                 if case .success(let url) = result {

@@ -6,6 +6,7 @@ import SwiftUI
 public struct MainContainerView: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var fabOffset: CGSize = .zero
     @GestureState private var fabDrag: CGSize = .zero
     @State private var addressInput: String = ""
@@ -117,7 +118,18 @@ public struct MainContainerView: View {
                                     .foregroundColor(.white)
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 9)
-                                    .background(Capsule().fill(Color.black.opacity(0.82)))
+                                    .background(
+                                        Group {
+                                            if p.usesGlassChrome {
+                                                Capsule()
+                                                    .fill(.ultraThinMaterial)
+                                                    .overlay(Capsule().fill(Color.black.opacity(0.68)))
+                                            } else {
+                                                Capsule().fill(Color.black.opacity(0.82))
+                                            }
+                                        }
+                                    )
+                                    .shadow(color: Color.black.opacity(0.18), radius: 10, y: 4)
                                     .padding(.bottom, 24)
                             }
                             .transition(.opacity)
@@ -130,15 +142,29 @@ public struct MainContainerView: View {
 
             // Slide-out drawer overlay
             if state.isDrawerOpen {
-                Color.black.opacity(0.36)
+                p.scrim
                     .ignoresSafeArea()
                     .onTapGesture {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.9)) {
+                        withAnimation(p.springAnimation(reduceMotion: reduceMotion)) {
                             state.isDrawerOpen = false
                         }
                     }
                 AccountDrawerView()
                     .frame(width: min(UIScreen.main.bounds.width * 0.82, 320))
+                    .clipShape(RoundedRectangle(cornerRadius: p.drawerCornerRadius, style: .continuous))
+                    .overlay {
+                        if p.drawerInset > 0 {
+                            AppleSpecularBorder(cornerRadius: p.drawerCornerRadius, palette: p)
+                        } else {
+                            HStack {
+                                Spacer()
+                                Rectangle().fill(p.line).frame(width: 0.5)
+                            }
+                        }
+                    }
+                    .shadow(color: Color.black.opacity(p.drawerInset > 0 ? p.shadowOpacity : 0), radius: 18, x: 4, y: 8)
+                    .padding(.leading, p.drawerInset)
+                    .padding(.vertical, p.drawerInset)
                     .transition(.move(edge: .leading))
             }
 
@@ -174,35 +200,54 @@ public struct MainContainerView: View {
         .sheet(item: $state.editingAccount) { acct in
             AccountConfigView(account: acct)
                 .environmentObject(state)
+                .appleSheetChrome(palette: p)
         }
         .sheet(isPresented: $state.showAddAccountSheet) {
-            AddAccountSheetView().environmentObject(state)
+            AddAccountSheetView()
+                .environmentObject(state)
+                .appleSheetChrome(palette: p)
         }
         .sheet(isPresented: $state.showBookmarksSheet) {
-            BookmarksSheetView().environmentObject(state)
+            BookmarksSheetView()
+                .environmentObject(state)
+                .appleSheetChrome(palette: p)
         }
         .sheet(isPresented: $state.showGlobalSettings) {
-            GlobalSettingsView().environmentObject(state)
+            GlobalSettingsView()
+                .environmentObject(state)
+                .appleSheetChrome(palette: p)
         }
         .sheet(isPresented: $state.showTaskBoard) {
-            TaskBoardSheetView().environmentObject(state)
+            TaskBoardSheetView()
+                .environmentObject(state)
+                .appleSheetChrome(palette: p)
         }
         .sheet(isPresented: $state.showMergedPoolConfig) {
-            MergedPoolConfigView(existing: state.editingPool).environmentObject(state)
+            MergedPoolConfigView(existing: state.editingPool)
+                .environmentObject(state)
+                .appleSheetChrome(palette: p)
         }
         .sheet(isPresented: $state.showPoolThreads) {
             if let pool = state.activeMergedPool {
-                MergedPoolThreadsSheet(pool: pool).environmentObject(state)
+                MergedPoolThreadsSheet(pool: pool)
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
             }
         }
         .sheet(isPresented: $state.showSharedSpaces) {
-            SharedSpaceView().environmentObject(state)
+            SharedSpaceView()
+                .environmentObject(state)
+                .appleSheetChrome(palette: p)
         }
         .sheet(isPresented: $state.showWorkflows) {
-            WorkflowView().environmentObject(state)
+            WorkflowView()
+                .environmentObject(state)
+                .appleSheetChrome(palette: p)
         }
         .sheet(isPresented: $state.showPlugins) {
-            PluginsView().environmentObject(state)
+            PluginsView()
+                .environmentObject(state)
+                .appleSheetChrome(palette: p)
         }
         .fullScreenCover(item: $state.activePlugin) { plugin in
             PluginHostView(plugin: plugin).environmentObject(state)
@@ -275,7 +320,7 @@ public struct MainContainerView: View {
         VStack(spacing: 10) {
             // Drawer button
             Button {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) {
+                withAnimation(p.springAnimation(reduceMotion: reduceMotion)) {
                     state.isDrawerOpen = true
                 }
             } label: {
@@ -283,8 +328,12 @@ public struct MainContainerView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundColor(p.iconPrimary)
                     .frame(width: 36, height: 36)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(p.cardBg))
+                    .background(
+                        RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
+                            .fill(p.style == .classicDefault ? p.cardBg : p.fillTertiary)
+                    )
             }
+            .buttonStyle(ApplePressButtonStyle())
 
             Divider().background(p.line).padding(.horizontal, 8)
 
@@ -299,7 +348,7 @@ public struct MainContainerView: View {
 
                         VStack(spacing: 6) {
                             Button {
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                                withAnimation(p.springAnimation(reduceMotion: reduceMotion)) {
                                     state.toggleGroupExpanded(group.id)
                                 }
                             } label: {
@@ -319,6 +368,7 @@ public struct MainContainerView: View {
                                     Spacer(minLength: 2)
                                 }
                             }
+                            .buttonStyle(ApplePressButtonStyle())
                             .accessibilityLabel("\(group.name) (\(members.count))")
 
                             if isExpanded {
@@ -343,17 +393,18 @@ public struct MainContainerView: View {
                                                 Spacer(minLength: 1)
                                             }
                                         }
+                                        .buttonStyle(ApplePressButtonStyle())
                                     }
                                 }
                                 .padding(.vertical, 5)
                                 .frame(maxWidth: .infinity)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                        .fill(p.cardBg.opacity(0.65))
+                                    RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
+                                        .fill(p.style == .classicDefault ? p.cardBg.opacity(0.65) : p.fillTertiary)
                                 )
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                        .stroke(p.line, lineWidth: 0.8)
+                                    RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
+                                        .stroke(p.line, lineWidth: 0.6)
                                 )
                                 .padding(.horizontal, 4)
                                 .transition(.opacity.combined(with: .move(edge: .top)))
@@ -381,6 +432,7 @@ public struct MainContainerView: View {
                                 Spacer(minLength: 2)
                             }
                         }
+                        .buttonStyle(ApplePressButtonStyle())
                     }
 
                     // Merged pool rail icons
@@ -398,10 +450,14 @@ public struct MainContainerView: View {
                                     .font(.system(size: 20))
                                     .foregroundColor(active ? p.blue : p.iconPrimary)
                                     .frame(width: 36, height: 36)
-                                    .background(RoundedRectangle(cornerRadius: 10).fill(active ? p.rowActive : p.cardBg))
+                                    .background(
+                                        RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
+                                            .fill(active ? p.rowActive : (p.style == .classicDefault ? p.cardBg : p.groupedBg))
+                                    )
                                 Spacer(minLength: 2)
                             }
                         }
+                        .buttonStyle(ApplePressButtonStyle())
                     }
 
                     // Add account button
@@ -413,11 +469,12 @@ public struct MainContainerView: View {
                             .foregroundColor(p.iconPrimary)
                             .frame(width: 36, height: 36)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 10)
+                                RoundedRectangle(cornerRadius: p.controlRadius, style: .continuous)
                                     .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                                     .foregroundColor(p.line)
                             )
                     }
+                    .buttonStyle(ApplePressButtonStyle())
                 }
                 .padding(.vertical, 2)
             }
@@ -436,13 +493,14 @@ public struct MainContainerView: View {
                             if state.taskBoard.activeCount > 0 {
                                 Text("\(state.taskBoard.activeCount)")
                                     .font(.system(size: 9, weight: .bold))
-                                    .foregroundColor(.white)
+                                    .foregroundColor(p.accentText)
                                     .padding(3)
                                     .background(Circle().fill(p.blue))
                                     .offset(x: 2, y: -2)
                             }
                         }
                     }
+                    .buttonStyle(ApplePressButtonStyle())
                 }
 
                 Button {
@@ -455,10 +513,11 @@ public struct MainContainerView: View {
                         .foregroundColor(state.showAddressBar && !state.isBlankStartScreen ? p.blue : p.iconPrimary)
                         .frame(width: 34, height: 34)
                         .background(
-                            RoundedRectangle(cornerRadius: 8)
+                            RoundedRectangle(cornerRadius: min(p.controlRadius, 10), style: .continuous)
                                 .fill(state.showAddressBar && !state.isBlankStartScreen ? p.rowActive : .clear)
                         )
                 }
+                .buttonStyle(ApplePressButtonStyle())
 
                 Button { state.toggleTheme() } label: {
                     Image(systemName: state.effectiveIsDark ? "sun.max.fill" : "moon.fill")
@@ -466,9 +525,10 @@ public struct MainContainerView: View {
                         .foregroundColor(p.iconPrimary)
                         .frame(width: 34, height: 34)
                 }
+                .buttonStyle(ApplePressButtonStyle())
 
                 Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                    withAnimation(p.springAnimation(reduceMotion: reduceMotion)) {
                         state.toggleFullscreen()
                     }
                 } label: {
@@ -477,12 +537,13 @@ public struct MainContainerView: View {
                         .foregroundColor(p.iconPrimary)
                         .frame(width: 34, height: 34)
                 }
+                .buttonStyle(ApplePressButtonStyle())
             }
             .padding(.bottom, 6)
         }
         .padding(.vertical, 8)
         .frame(width: 52)
-        .background(p.railBg)
+        .background(AppleChromeBackground(palette: p, surface: .rail))
         .overlay(alignment: .trailing) {
             Rectangle().fill(p.line).frame(width: 0.5)
         }
@@ -546,7 +607,7 @@ public struct MainContainerView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 36)
-        .background(p.drawerBg)
+        .background(AppleChromeBackground(palette: p, surface: .bar))
         .overlay(alignment: .bottom) {
             Rectangle().fill(p.line).frame(height: 0.5)
         }
@@ -610,7 +671,7 @@ public struct MainContainerView: View {
 
             HStack(spacing: 4) {
                 TextField(zh ? "输入网址…" : "Enter URL…", text: $addressInput)
-                    .font(.system(size: 12))
+                    .font(.system(size: 12, design: p.usesMonospacedMeta ? .monospaced : .default))
                     .foregroundColor(p.textPrimary)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
@@ -633,8 +694,17 @@ public struct MainContainerView: View {
             }
             .padding(.horizontal, 8)
             .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 8).fill(p.inputBg))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(p.line, lineWidth: 1))
+            .background(
+                RoundedRectangle(cornerRadius: p.style == .classicDefault ? 8 : p.controlRadius, style: .continuous)
+                    .fill(p.style == .classicDefault ? p.inputBg : p.fillTertiary)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: p.style == .classicDefault ? 8 : p.controlRadius, style: .continuous)
+                    .stroke(
+                        addressFieldFocused ? p.blue.opacity(0.7) : p.line,
+                        lineWidth: addressFieldFocused ? 1.2 : (p.style == .classicDefault ? 1 : 0)
+                    )
+            )
 
             Menu {
                 Button {
@@ -715,7 +785,7 @@ public struct MainContainerView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 42)
-        .background(p.drawerBg)
+        .background(AppleChromeBackground(palette: p, surface: .bar))
         .overlay(alignment: .bottom) {
             Rectangle().fill(p.line).frame(height: 0.5)
         }
@@ -724,21 +794,34 @@ public struct MainContainerView: View {
     private func blankStartView(palette p: ThemePalette) -> some View {
         let zh = Strings.isZh(state.languagePref)
         let columns = [GridItem(.adaptive(minimum: 140), spacing: 12)]
+        let editorial = p.usesEditorialStartHeader
 
         return ScrollView {
-            VStack(spacing: 20) {
-                VStack(spacing: 6) {
-                    Image(systemName: "square.stack.3d.up.fill")
-                        .font(.system(size: 36))
-                        .foregroundColor(p.blue)
-                        .padding(.bottom, 2)
+            VStack(alignment: editorial ? .leading : .center, spacing: 20) {
+                VStack(alignment: editorial ? .leading : .center, spacing: 6) {
+                    if p.style == .classicDefault {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.system(size: 36))
+                            .foregroundColor(p.blue)
+                            .padding(.bottom, 2)
+                    } else {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.system(size: 24))
+                            .foregroundColor(p.blue)
+                            .frame(width: 48, height: 48)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(p.rowActive)
+                            )
+                            .padding(.bottom, 2)
+                    }
                     Text(zh ? "网页多开" : "网页多开")
                         .font(.system(size: 22, weight: .bold))
                         .foregroundColor(p.textPrimary)
                     Text(zh ? "选择账号后开始加载网页，未选择前不预加载" : "Pick an account to load its web page. Nothing loads until selected.")
                         .font(.system(size: 13))
                         .foregroundColor(p.textMuted)
-                        .multilineTextAlignment(.center)
+                        .multilineTextAlignment(editorial ? .leading : .center)
                 }
                 .padding(.top, 36)
 
@@ -770,17 +853,27 @@ public struct MainContainerView: View {
                                         .foregroundColor(p.textPrimary)
                                         .lineLimit(1)
                                     Text(acct.siteHost)
-                                        .font(.system(size: 11))
+                                        .font(.system(size: 11, design: p.usesMonospacedMeta ? .monospaced : .default))
                                         .foregroundColor(p.textMuted)
                                         .lineLimit(1)
                                 }
                             }
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 14).fill(p.cardBg))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(p.line, lineWidth: 1))
+                            .background(
+                                RoundedRectangle(cornerRadius: p.cardRadius, style: .continuous)
+                                    .fill(p.groupedBg)
+                            )
+                            .overlay(
+                                Group {
+                                    if p.cardStrokeWidth > 0 {
+                                        RoundedRectangle(cornerRadius: p.cardRadius, style: .continuous)
+                                            .strokeBorder(p.line, lineWidth: p.cardStrokeWidth)
+                                    }
+                                }
+                            )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ApplePressButtonStyle())
                     }
                 }
 
@@ -790,11 +883,12 @@ public struct MainContainerView: View {
                     } label: {
                         Label(zh ? "新建多开账号" : "New Account", systemImage: "plus.circle.fill")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(p.accentText)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                             .background(Capsule().fill(p.blue))
                     }
+                    .buttonStyle(ApplePressButtonStyle())
 
                     Button {
                         state.showGlobalSettings = true
@@ -806,12 +900,13 @@ public struct MainContainerView: View {
                             .padding(.vertical, 10)
                             .background(Capsule().fill(p.btnGray))
                     }
+                    .buttonStyle(ApplePressButtonStyle())
                 }
                 .padding(.top, 4)
 
                 if state.isFullscreen {
                     Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        withAnimation(p.springAnimation(reduceMotion: reduceMotion)) {
                             state.toggleFullscreen()
                         }
                     } label: {
@@ -823,10 +918,10 @@ public struct MainContainerView: View {
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 32)
-            .frame(maxWidth: 520)
+            .frame(maxWidth: 520, alignment: editorial ? .leading : .center)
             .frame(maxWidth: .infinity)
         }
-        .background(p.chatBg)
+        .background(p.style == .classicDefault ? p.chatBg : p.bg)
     }
 
     private func returnToHomeButton(palette p: ThemePalette) -> some View {
@@ -846,10 +941,18 @@ public struct MainContainerView: View {
             .foregroundColor(p.fabText)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-            .background(Capsule().fill(p.fabBg))
-            .overlay(Capsule().stroke(p.fabStroke, lineWidth: 1.2))
-            .shadow(color: Color.black.opacity(0.16), radius: 8, y: 3)
+            .background(AppleChromeBackground(palette: p, surface: .floating))
+            .clipShape(Capsule())
+            .overlay {
+                if p.usesGlassChrome {
+                    AppleSpecularBorder(cornerRadius: 999, palette: p, isCapsule: true)
+                } else {
+                    Capsule().stroke(p.fabStroke, lineWidth: 1.2)
+                }
+            }
+            .shadow(color: Color.black.opacity(p.shadowOpacity), radius: 10, y: 4)
         }
+        .buttonStyle(ApplePressButtonStyle())
     }
 
     private func downloadBanner(dl: MediaDownloadManager.ActiveDownload, palette p: ThemePalette) -> some View {
@@ -888,13 +991,22 @@ public struct MainContainerView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 12).fill(p.cardBg))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(p.line, lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.14), radius: 10, y: 4)
+        .background(AppleChromeBackground(palette: p, surface: .floating))
+        .clipShape(RoundedRectangle(cornerRadius: p.cardRadius, style: .continuous))
+        .overlay {
+            if p.usesGlassChrome {
+                AppleSpecularBorder(cornerRadius: p.cardRadius, palette: p)
+            } else {
+                RoundedRectangle(cornerRadius: p.cardRadius, style: .continuous)
+                    .stroke(p.line, lineWidth: 1)
+            }
+        }
+        .shadow(color: Color.black.opacity(p.shadowOpacity), radius: 10, y: 4)
     }
 }
 
 private struct RailGroupTileView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let group: AccountGroup
     let memberCount: Int
     let isExpanded: Bool
@@ -905,11 +1017,14 @@ private struct RailGroupTileView: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isExpanded || hasActive ? palette.rowActive : palette.cardBg)
+            RoundedRectangle(cornerRadius: palette.controlRadius, style: .continuous)
+                .fill(isExpanded || hasActive ? palette.rowActive : palette.groupedBg)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(isExpanded || hasActive ? palette.blue.opacity(0.55) : palette.line, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: palette.controlRadius, style: .continuous)
+                        .stroke(
+                            isExpanded || hasActive ? palette.blue.opacity(0.55) : palette.line,
+                            lineWidth: palette.cardStrokeWidth > 0 ? palette.cardStrokeWidth : 0.6
+                        )
                 )
 
             VStack(spacing: 1) {
@@ -929,24 +1044,28 @@ private struct RailGroupTileView: View {
             if memberCount > 0 {
                 Text("\(memberCount)")
                     .font(.system(size: 8, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(palette.accentText)
                     .padding(.horizontal, 3.5)
                     .frame(minWidth: 13, minHeight: 13)
-                    .background(Capsule().fill(palette.blue.opacity(0.9)))
+                    .background(Capsule().fill(palette.blue.opacity(0.92)))
                     .offset(x: 4, y: -4)
             }
         }
         .overlay(alignment: .bottomTrailing) {
             if hasNotification {
+                let shouldPulse = !reduceMotion
                 Circle()
                     .fill(palette.yellow)
                     .frame(width: 9, height: 9)
                     .overlay(Circle().stroke(palette.railBg, lineWidth: 1.5))
-                    .scaleEffect(pulse ? 1.15 : 0.9)
-                    .opacity(pulse ? 0.55 : 1.0)
-                    .animation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true), value: pulse)
+                    .scaleEffect(shouldPulse && pulse ? 1.15 : (shouldPulse ? 0.9 : 1.0))
+                    .opacity(shouldPulse && pulse ? 0.55 : 1.0)
+                    .animation(
+                        shouldPulse ? .easeInOut(duration: 0.95).repeatForever(autoreverses: true) : .default,
+                        value: pulse
+                    )
                     .offset(x: 2, y: 2)
-                    .onAppear { pulse = true }
+                    .onAppear { pulse = shouldPulse }
             }
         }
     }

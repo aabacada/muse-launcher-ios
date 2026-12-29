@@ -22,7 +22,9 @@ public struct MergedPoolConfigView: View {
                 Section(header: Text(zh ? "工作组信息" : "Workgroup Info")) {
                     TextField(zh ? "工作组名称" : "Workgroup Name", text: $name)
                     Toggle(zh ? "周额耗尽自动无感切号" : "Auto-handoff on weekly quota exhaustion", isOn: $autoHandoff)
+                        .tint(state.palette.green)
                     Toggle(zh ? "大媒体粘性会话" : "Heavy media sticky session", isOn: $heavyMediaSticky)
+                        .tint(state.palette.green)
                 }
 
                 Section(header: Text(zh ? "选择成员账号（至少 2 个推荐）" : "Member Accounts")) {
@@ -36,7 +38,7 @@ public struct MergedPoolConfigView: View {
                                 Text(acct.name).foregroundColor(.primary)
                                 Spacer()
                                 Image(systemName: selectedIds.contains(acct.id) ? "checkmark.circle.fill" : "circle")
-                                    .foregroundColor(selectedIds.contains(acct.id) ? .blue : .secondary)
+                                    .foregroundColor(selectedIds.contains(acct.id) ? state.palette.blue : .secondary)
                             }
                         }
                     }
@@ -53,6 +55,7 @@ public struct MergedPoolConfigView: View {
                     }
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(existing == nil ? (zh ? "新建联合工作组" : "New Workgroup") : (zh ? "编辑联合工作组" : "Edit Workgroup"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -116,7 +119,7 @@ public struct MergedPoolThreadsSheet: View {
                     dismiss()
                 } label: {
                     Label(zh ? "新建统一对话 / 旁聊" : "New Unified Thread", systemImage: "plus.bubble.fill")
-                        .foregroundColor(.blue)
+                        .foregroundColor(state.palette.blue)
                 }
 
                 ForEach(pool.threads) { t in
@@ -150,6 +153,7 @@ public struct MergedPoolThreadsSheet: View {
                     }
                 }
             }
+            .appleFormSurface(palette: state.palette)
             .navigationTitle(pool.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
