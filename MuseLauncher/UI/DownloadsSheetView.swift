@@ -32,14 +32,25 @@ private struct DownloadsSheetContent: View {
         }
     }
 
+    private enum ModalRoute: Identifiable {
+        case preview(URL)
+        case share(URL)
+
+        var id: String {
+            switch self {
+            case .preview(let u): return "preview_\(u.path)"
+            case .share(let u): return "share_\(u.path)"
+            }
+        }
+    }
+
     @EnvironmentObject private var state: AppState
     @ObservedObject var dm: MediaDownloadManager
     @Environment(\.dismiss) private var dismiss
 
     @State private var searchText: String = ""
     @State private var selectedCategory: FileCategory = .all
-    @State private var previewURL: URL?
-    @State private var shareURL: URL?
+    @State private var modalRoute: ModalRoute?
 
     @State private var showNewURLAlert = false
     @State private var newURLInput = ""
@@ -58,222 +69,21 @@ private struct DownloadsSheetContent: View {
         let p = state.palette
         let zh = Strings.isZh(state.languagePref)
         let bookmark = state.store.downloadFolderBookmarkBase64
-        let active = dm.activeDownloads
-        let sub = dm.currentRelativeSubpath
-        let folderDisplay = state.store.downloadFolderName ?? (zh ? "内部目录 / Muse" : "Internal / Muse")
-        let totalSize = dm.completedFiles.reduce(Int64(0)) { $0 + $1.fileSize }
-
-        let visibleFolders: [MediaDownloadManager.LocalFolder] = {
-            if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selectedCategory != .all {
-                return []
-            }
-            return dm.completedFolders
-        }()
-
-        let visibleFiles: [MediaDownloadManager.LocalDownloadedFile] = {
-            let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return dm.completedFiles.filter { file in
-                if !q.isEmpty && !file.fileName.lowercased().contains(q) { return false }
-                if selectedCategory != .all && category(for: file.fileName) != selectedCategory { return false }
-                return true
-            }
-        }()
 
         NavigationStack {
             List {
-                // Storage header & quick actions
-                Section {
-                    HStack(spacing: 12) {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 20))
-                            .foregroundColor(p.blue)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 4) {
-                                Text(folderDisplay)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundColor(sub.isEmpty ? p.textPrimary : p.blue)
-                                    .lineLimit(1)
-                                    .onTapGesture {
-                                        if !sub.isEmpty {
-                                            dm.refreshDirectory(relativeSubpath: "", customFolderBookmarkBase64: bookmark)
-                                        }
-                                    }
-                                if !sub.isEmpty {
-                                    Text("/")
-                                        .font(.caption)
-                                        .foregroundColor(p.textDim)
-                                    Text(sub)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundColor(p.textPrimary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Text(zh
-                                 ? "\(dm.completedFiles.count) 个文件 · \(dm.completedFolders.count) 个文件夹 · 共 \(MediaDownloadManager.formatByteCount(totalSize))"
-                                 : "\(dm.completedFiles.count) files · \(dm.completedFolders.count) folders · \(MediaDownloadManager.formatByteCount(totalSize))")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(p.textMuted)
-                        }
-                        Spacer()
-                        if !sub.isEmpty {
-                            Button {
-                                let parent = sub.split(separator: "/").dropLast().joined(separator: "/")
-                                dm.refreshDirectory(relativeSubpath: parent, customFolderBookmarkBase64: bookmark)
-                            } label: {
-                                Text(zh ? "返回上级" : "Up")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(.vertical, 2)
+                storageSection(bookmark: bookmark, palette: p, zh: zh)
 
-                    HStack(spacing: 10) {
-                        Button {
-                            if let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-                               clip.lowercased().hasPrefix("http://") || clip.lowercased().hasPrefix("https://") {
-                                newURLInput = clip
-                            } else {
-                                newURLInput = ""
-                            }
-                            showNewURLAlert = true
-                        } label: {
-                            Label(zh ? "新建链接下载" : "New URL", systemImage: "plus.circle.fill")
-                                .font(.caption.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-
-                        Button {
-                            newFolderInput = ""
-                            showNewFolderAlert = true
-                        } label: {
-                            Label(zh ? "新建文件夹" : "New Folder", systemImage: "folder.badge.plus")
-                                .font(.caption.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                    .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
-
-                    Button {
-                        if let filesURL = dm.systemFilesAppURL(customFolderBookmarkBase64: bookmark) {
-                            UIApplication.shared.open(filesURL) { ok in
-                                if !ok {
-                                    state.showToast(zh ? "无法打开系统「文件」App" : "Unable to open Files app")
-                                }
-                            }
-                        } else {
-                            state.showToast(zh ? "无法解析下载目录路径" : "Unable to resolve folder path")
-                        }
-                    } label: {
-                        Label(zh ? "在「文件」中打开" : "Open in Files", systemImage: "folder.badge.gearshape")
-                            .font(.subheadline.weight(.medium))
-                    }
-                }
-
-                // Active downloads
-                if !active.isEmpty {
-                    Section(header: Text(zh ? "正在下载 (\(active.count))" : "Downloading (\(active.count))")) {
-                        ForEach(active) { dl in
+                if !dm.activeDownloads.isEmpty {
+                    Section(header: Text(zh ? "正在下载 (\(dm.activeDownloads.count))" : "Downloading (\(dm.activeDownloads.count))")) {
+                        ForEach(dm.activeDownloads) { dl in
                             activeRow(dl: dl, palette: p, zh: zh)
                         }
                     }
                 }
 
-                // Category filter chips
-                Section {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(FileCategory.allCases) { cat in
-                                let selected = selectedCategory == cat
-                                Button {
-                                    selectedCategory = cat
-                                } label: {
-                                    Text(cat.label(zh: zh))
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 5)
-                                        .foregroundColor(selected ? p.accentText : p.textPrimary)
-                                        .background(Capsule().fill(selected ? p.blue : p.fillTertiary))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
-                }
-
-                // Local folders & files
-                Section(header: Text(zh ? "本地目录内容 (\(visibleFolders.count + visibleFiles.count))" : "Local Directory (\(visibleFolders.count + visibleFiles.count))")) {
-                    if visibleFolders.isEmpty && visibleFiles.isEmpty && active.isEmpty {
-                        HStack {
-                            Spacer()
-                            VStack(spacing: 8) {
-                                Image(systemName: "arrow.down.doc")
-                                    .font(.system(size: 28))
-                                    .foregroundColor(p.textDim)
-                                Text(zh ? "当前目录暂无文件" : "No files in this folder")
-                                    .font(.subheadline)
-                                    .foregroundColor(p.textMuted)
-                                Text(zh ? "点击网页中的资源链接并确认，或点击「新建链接下载」。" : "Tap downloadable links in web pages or tap New URL.")
-                                    .font(.caption)
-                                    .foregroundColor(p.textDim)
-                                    .multilineTextAlignment(.center)
-                            }
-                            .padding(.vertical, 24)
-                            Spacer()
-                        }
-                        .listRowBackground(Color.clear)
-                    } else {
-                        ForEach(visibleFolders) { folder in
-                            Button {
-                                let nextSub = sub.isEmpty ? folder.name : "\(sub)/\(folder.name)"
-                                dm.refreshDirectory(relativeSubpath: nextSub, customFolderBookmarkBase64: bookmark)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "folder.fill")
-                                        .font(.system(size: 20))
-                                        .foregroundColor(.orange)
-                                        .frame(width: 28)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(folder.name)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundColor(p.textPrimary)
-                                            .lineLimit(1)
-                                        Text(zh ? "\(folder.fileCount) 项 · \(Self.dateFormatter.string(from: folder.modifiedAt))" : "\(folder.fileCount) items · \(Self.dateFormatter.string(from: folder.modifiedAt))")
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .foregroundColor(p.textMuted)
-                                    }
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundColor(p.textDim)
-                                }
-                                .padding(.vertical, 2)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
-                                    if !dm.deleteLocalFolder(folder, customFolderBookmarkBase64: bookmark) {
-                                        state.showToast(zh ? "删除文件夹失败" : "Failed to delete folder")
-                                    }
-                                } label: {
-                                    Label(zh ? "删除" : "Delete", systemImage: "trash")
-                                }
-                            }
-                        }
-
-                        ForEach(visibleFiles) { file in
-                            completedRow(file: file, bookmark: bookmark, palette: p, zh: zh)
-                        }
-                    }
-                }
+                categoryFilterSection(palette: p, zh: zh)
+                directorySection(bookmark: bookmark, palette: p, zh: zh)
             }
             .listStyle(.insetGrouped)
             .searchable(text: $searchText, prompt: zh ? "搜索文件名" : "Search file name")
@@ -297,88 +107,306 @@ private struct DownloadsSheetContent: View {
             .onAppear {
                 dm.refreshDirectory(relativeSubpath: nil, customFolderBookmarkBase64: bookmark)
             }
-            .sheet(isPresented: Binding(
-                get: { previewURL != nil },
-                set: { if !$0 { previewURL = nil } }
-            )) {
-                if let url = previewURL {
+            .sheet(item: $modalRoute) { route in
+                switch route {
+                case .preview(let url):
                     QuickLookPreviewSheet(url: url)
-                }
-            }
-            .sheet(isPresented: Binding(
-                get: { shareURL != nil },
-                set: { if !$0 { shareURL = nil } }
-            )) {
-                if let url = shareURL {
+                case .share(let url):
                     ActivityShareSheet(items: [url])
                 }
             }
-            .background(
-                Color.clear
-                    .alert(zh ? "新建链接下载" : "New URL Download", isPresented: $showNewURLAlert) {
-                        TextField("https://...", text: $newURLInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button(zh ? "开始下载" : "Download") {
-                            let trimmed = newURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard let url = URL(string: trimmed),
-                                  let scheme = url.scheme?.lowercased(),
-                                  scheme == "http" || scheme == "https" else {
-                                state.showToast(zh ? "请输入有效的 http/https 下载链接" : "Invalid download URL")
-                                return
+            .background(newURLAlertHost(bookmark: bookmark, zh: zh))
+            .background(newFolderAlertHost(bookmark: bookmark, zh: zh))
+            .background(renameAlertHost(bookmark: bookmark, zh: zh))
+        }
+    }
+
+    @ViewBuilder
+    private func storageSection(bookmark: String?, palette p: ThemePalette, zh: Bool) -> some View {
+        let sub = dm.currentRelativeSubpath
+        let folderDisplay = state.store.downloadFolderName ?? (zh ? "内部目录 / Muse" : "Internal / Muse")
+        let totalSize = dm.completedFiles.reduce(Int64(0)) { $0 + $1.fileSize }
+
+        Section {
+            HStack(spacing: 12) {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 20))
+                    .foregroundColor(p.blue)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Text(folderDisplay)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(sub.isEmpty ? p.textPrimary : p.blue)
+                            .lineLimit(1)
+                            .onTapGesture {
+                                if !sub.isEmpty {
+                                    dm.refreshDirectory(relativeSubpath: "", customFolderBookmarkBase64: bookmark)
+                                }
                             }
-                            let acct = state.currentAccount
-                            dm.downloadDirectURL(
-                                url,
-                                targetRelativeSubpath: dm.currentRelativeSubpath,
-                                proxy: acct?.proxy,
-                                accountId: acct?.id,
-                                customFolderBookmarkBase64: bookmark
-                            )
-                        }
-                        Button(zh ? "取消" : "Cancel", role: .cancel) {}
-                    } message: {
-                        Text(zh ? "将通过 URLSession 引擎（自动跟随当前账号代理）下载到当前目录。" : "Downloads via URLSession using the current account proxy.")
-                    }
-            )
-            .background(
-                Color.clear
-                    .alert(zh ? "新建文件夹" : "New Folder", isPresented: $showNewFolderAlert) {
-                        TextField(zh ? "文件夹名称" : "Folder Name", text: $newFolderInput)
-                        Button(zh ? "创建" : "Create") {
-                            if !dm.createSubfolder(
-                                named: newFolderInput,
-                                inRelativeSubpath: dm.currentRelativeSubpath,
-                                customFolderBookmarkBase64: bookmark
-                            ) {
-                                state.showToast(zh ? "创建文件夹失败" : "Failed to create folder")
-                            }
-                        }
-                        Button(zh ? "取消" : "Cancel", role: .cancel) {}
-                    }
-            )
-            .background(
-                Color.clear
-                    .alert(
-                        zh ? "重命名文件" : "Rename File",
-                        isPresented: Binding(
-                            get: { renameTarget != nil },
-                            set: { if !$0 { renameTarget = nil } }
-                        ),
-                        presenting: renameTarget
-                    ) { file in
-                        TextField(zh ? "新文件名" : "New File Name", text: $renameInput)
-                        Button(zh ? "确定" : "Rename") {
-                            if !dm.renameLocalFile(file, to: renameInput, customFolderBookmarkBase64: bookmark) {
-                                state.showToast(zh ? "重命名失败（可能已存在同名文件）" : "Rename failed")
-                            }
-                            renameTarget = nil
-                        }
-                        Button(zh ? "取消" : "Cancel", role: .cancel) {
-                            renameTarget = nil
+                        if !sub.isEmpty {
+                            Text("/")
+                                .font(.caption)
+                                .foregroundColor(p.textDim)
+                            Text(sub)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(p.textPrimary)
+                                .lineLimit(1)
                         }
                     }
-            )
+                    Text(zh
+                         ? "\(dm.completedFiles.count) 个文件 · \(dm.completedFolders.count) 个文件夹 · 共 \(MediaDownloadManager.formatByteCount(totalSize))"
+                         : "\(dm.completedFiles.count) files · \(dm.completedFolders.count) folders · \(MediaDownloadManager.formatByteCount(totalSize))")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(p.textMuted)
+                }
+                Spacer()
+                if !sub.isEmpty {
+                    Button {
+                        let parent = sub.split(separator: "/").dropLast().joined(separator: "/")
+                        dm.refreshDirectory(relativeSubpath: parent, customFolderBookmarkBase64: bookmark)
+                    } label: {
+                        Text(zh ? "返回上级" : "Up")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.vertical, 2)
+
+            HStack(spacing: 10) {
+                Button {
+                    if let clip = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       clip.lowercased().hasPrefix("http://") || clip.lowercased().hasPrefix("https://") {
+                        newURLInput = clip
+                    } else {
+                        newURLInput = ""
+                    }
+                    showNewURLAlert = true
+                } label: {
+                    Label(zh ? "新建链接下载" : "New URL", systemImage: "plus.circle.fill")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+
+                Button {
+                    newFolderInput = ""
+                    showNewFolderAlert = true
+                } label: {
+                    Label(zh ? "新建文件夹" : "New Folder", systemImage: "folder.badge.plus")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
+
+            Button {
+                if let filesURL = dm.systemFilesAppURL(customFolderBookmarkBase64: bookmark) {
+                    UIApplication.shared.open(filesURL) { ok in
+                        if !ok {
+                            state.showToast(zh ? "无法打开系统「文件」App" : "Unable to open Files app")
+                        }
+                    }
+                } else {
+                    state.showToast(zh ? "无法解析下载目录路径" : "Unable to resolve folder path")
+                }
+            } label: {
+                Label(zh ? "在「文件」中打开" : "Open in Files", systemImage: "folder.badge.gearshape")
+                    .font(.subheadline.weight(.medium))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func categoryFilterSection(palette p: ThemePalette, zh: Bool) -> some View {
+        Section {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(FileCategory.allCases) { cat in
+                        let selected = selectedCategory == cat
+                        Button {
+                            selectedCategory = cat
+                        } label: {
+                            Text(cat.label(zh: zh))
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 5)
+                                .foregroundColor(selected ? p.accentText : p.textPrimary)
+                                .background(Capsule().fill(selected ? p.blue : p.fillTertiary))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))
+        }
+    }
+
+    private var filteredFolders: [MediaDownloadManager.LocalFolder] {
+        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selectedCategory != .all {
+            return []
+        }
+        return dm.completedFolders
+    }
+
+    private var filteredFiles: [MediaDownloadManager.LocalDownloadedFile] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return dm.completedFiles.filter { file in
+            if !q.isEmpty && !file.fileName.lowercased().contains(q) { return false }
+            if selectedCategory != .all && category(for: file.fileName) != selectedCategory { return false }
+            return true
+        }
+    }
+
+    @ViewBuilder
+    private func directorySection(bookmark: String?, palette p: ThemePalette, zh: Bool) -> some View {
+        let folders = filteredFolders
+        let files = filteredFiles
+
+        Section(header: Text(zh ? "本地目录内容 (\(folders.count + files.count))" : "Local Directory (\(folders.count + files.count))")) {
+            if folders.isEmpty && files.isEmpty && dm.activeDownloads.isEmpty {
+                emptyDirectoryRow(palette: p, zh: zh)
+            } else {
+                ForEach(folders) { folder in
+                    folderRow(folder: folder, bookmark: bookmark, palette: p, zh: zh)
+                }
+                ForEach(files) { file in
+                    completedRow(file: file, bookmark: bookmark, palette: p, zh: zh)
+                }
+            }
+        }
+    }
+
+    private func emptyDirectoryRow(palette p: ThemePalette, zh: Bool) -> some View {
+        HStack {
+            Spacer()
+            VStack(spacing: 8) {
+                Image(systemName: "arrow.down.doc")
+                    .font(.system(size: 28))
+                    .foregroundColor(p.textDim)
+                Text(zh ? "当前目录暂无文件" : "No files in this folder")
+                    .font(.subheadline)
+                    .foregroundColor(p.textMuted)
+                Text(zh ? "点击网页中的资源链接并确认，或点击「新建链接下载」。" : "Tap downloadable links in web pages or tap New URL.")
+                    .font(.caption)
+                    .foregroundColor(p.textDim)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.vertical, 24)
+            Spacer()
+        }
+        .listRowBackground(Color.clear)
+    }
+
+    @ViewBuilder
+    private func folderRow(folder: MediaDownloadManager.LocalFolder, bookmark: String?, palette p: ThemePalette, zh: Bool) -> some View {
+        let sub = dm.currentRelativeSubpath
+        Button {
+            let nextSub = sub.isEmpty ? folder.name : "\(sub)/\(folder.name)"
+            dm.refreshDirectory(relativeSubpath: nextSub, customFolderBookmarkBase64: bookmark)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 20))
+                    .foregroundColor(.orange)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(folder.name)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(p.textPrimary)
+                        .lineLimit(1)
+                    Text(zh ? "\(folder.fileCount) 项 · \(Self.dateFormatter.string(from: folder.modifiedAt))" : "\(folder.fileCount) items · \(Self.dateFormatter.string(from: folder.modifiedAt))")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(p.textMuted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(p.textDim)
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button(role: .destructive) {
+                if !dm.deleteLocalFolder(folder, customFolderBookmarkBase64: bookmark) {
+                    state.showToast(zh ? "删除文件夹失败" : "Failed to delete folder")
+                }
+            } label: {
+                Label(zh ? "删除" : "Delete", systemImage: "trash")
+            }
+        }
+    }
+
+    private func newURLAlertHost(bookmark: String?, zh: Bool) -> some View {
+        Color.clear.alert(zh ? "新建链接下载" : "New URL Download", isPresented: $showNewURLAlert) {
+            TextField("https://...", text: $newURLInput)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button(zh ? "开始下载" : "Download") {
+                let trimmed = newURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let url = URL(string: trimmed),
+                      let scheme = url.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https" else {
+                    state.showToast(zh ? "请输入有效的 http/https 下载链接" : "Invalid download URL")
+                    return
+                }
+                let acct = state.currentAccount
+                dm.downloadDirectURL(
+                    url,
+                    targetRelativeSubpath: dm.currentRelativeSubpath,
+                    proxy: acct?.proxy,
+                    accountId: acct?.id,
+                    customFolderBookmarkBase64: bookmark
+                )
+            }
+            Button(zh ? "取消" : "Cancel", role: .cancel) {}
+        } message: {
+            Text(zh ? "将通过 URLSession 引擎（自动跟随当前账号代理）下载到当前目录。" : "Downloads via URLSession using the current account proxy.")
+        }
+    }
+
+    private func newFolderAlertHost(bookmark: String?, zh: Bool) -> some View {
+        Color.clear.alert(zh ? "新建文件夹" : "New Folder", isPresented: $showNewFolderAlert) {
+            TextField(zh ? "文件夹名称" : "Folder Name", text: $newFolderInput)
+            Button(zh ? "创建" : "Create") {
+                if !dm.createSubfolder(
+                    named: newFolderInput,
+                    inRelativeSubpath: dm.currentRelativeSubpath,
+                    customFolderBookmarkBase64: bookmark
+                ) {
+                    state.showToast(zh ? "创建文件夹失败" : "Failed to create folder")
+                }
+            }
+            Button(zh ? "取消" : "Cancel", role: .cancel) {}
+        }
+    }
+
+    private func renameAlertHost(bookmark: String?, zh: Bool) -> some View {
+        Color.clear.alert(
+            zh ? "重命名文件" : "Rename File",
+            isPresented: Binding(
+                get: { renameTarget != nil },
+                set: { if !$0 { renameTarget = nil } }
+            ),
+            presenting: renameTarget
+        ) { file in
+            TextField(zh ? "新文件名" : "New File Name", text: $renameInput)
+            Button(zh ? "确定" : "Rename") {
+                if !dm.renameLocalFile(file, to: renameInput, customFolderBookmarkBase64: bookmark) {
+                    state.showToast(zh ? "重命名失败（可能已存在同名文件）" : "Rename failed")
+                }
+                renameTarget = nil
+            }
+            Button(zh ? "取消" : "Cancel", role: .cancel) {
+                renameTarget = nil
+            }
         }
     }
 
@@ -455,7 +483,7 @@ private struct DownloadsSheetContent: View {
         HStack(spacing: 12) {
             Button {
                 if let prepared = dm.prepareShareableURL(for: file, customFolderBookmarkBase64: bookmark) {
-                    previewURL = prepared
+                    modalRoute = .preview(prepared)
                 } else {
                     state.showToast(zh ? "文件不存在或已被移除" : "File not found")
                     dm.refreshCompletedFiles(customFolderBookmarkBase64: bookmark)
@@ -490,7 +518,7 @@ private struct DownloadsSheetContent: View {
 
             Button {
                 if let prepared = dm.prepareShareableURL(for: file, customFolderBookmarkBase64: bookmark) {
-                    shareURL = prepared
+                    modalRoute = .share(prepared)
                 }
             } label: {
                 Image(systemName: "square.and.arrow.up")
