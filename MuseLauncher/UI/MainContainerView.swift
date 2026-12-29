@@ -13,6 +13,78 @@ public struct MainContainerView: View {
     @FocusState private var addressFieldFocused: Bool
     @State private var shareDownloadURL: URL?
 
+    private enum MainSheetRoute: Identifiable {
+        case editingAccount(Account)
+        case fingerprint(Account)
+        case addAccount
+        case bookmarks
+        case globalSettings
+        case downloads
+        case taskBoard
+        case mergedPoolConfig
+        case poolThreads(MergedPoolStore.MergedAccountPool)
+        case sharedSpaces
+        case workflows
+        case plugins
+        case shareDownload(URL)
+
+        var id: String {
+            switch self {
+            case .editingAccount(let a): return "edit_\(a.id)"
+            case .fingerprint(let a): return "fp_\(a.id)"
+            case .addAccount: return "addAccount"
+            case .bookmarks: return "bookmarks"
+            case .globalSettings: return "globalSettings"
+            case .downloads: return "downloads"
+            case .taskBoard: return "taskBoard"
+            case .mergedPoolConfig: return "mergedPoolConfig"
+            case .poolThreads(let p): return "poolThreads_\(p.id)"
+            case .sharedSpaces: return "sharedSpaces"
+            case .workflows: return "workflows"
+            case .plugins: return "plugins"
+            case .shareDownload(let u): return "share_\(u.lastPathComponent)"
+            }
+        }
+    }
+
+    private var activeSheetBinding: Binding<MainSheetRoute?> {
+        Binding(
+            get: {
+                if let url = shareDownloadURL { return .shareDownload(url) }
+                if let acct = state.fingerprintEditingAccount { return .fingerprint(acct) }
+                if let acct = state.editingAccount { return .editingAccount(acct) }
+                if state.showDownloadsSheet { return .downloads }
+                if state.showAddAccountSheet { return .addAccount }
+                if state.showBookmarksSheet { return .bookmarks }
+                if state.showGlobalSettings { return .globalSettings }
+                if state.showTaskBoard { return .taskBoard }
+                if state.showMergedPoolConfig { return .mergedPoolConfig }
+                if state.showPoolThreads, let pool = state.activeMergedPool { return .poolThreads(pool) }
+                if state.showSharedSpaces { return .sharedSpaces }
+                if state.showWorkflows { return .workflows }
+                if state.showPlugins { return .plugins }
+                return nil
+            },
+            set: { next in
+                if next == nil {
+                    shareDownloadURL = nil
+                    state.fingerprintEditingAccount = nil
+                    state.editingAccount = nil
+                    state.showDownloadsSheet = false
+                    state.showAddAccountSheet = false
+                    state.showBookmarksSheet = false
+                    state.showGlobalSettings = false
+                    state.showTaskBoard = false
+                    state.showMergedPoolConfig = false
+                    state.showPoolThreads = false
+                    state.showSharedSpaces = false
+                    state.showWorkflows = false
+                    state.showPlugins = false
+                }
+            }
+        )
+    }
+
     public init() {}
 
     public var body: some View {
@@ -191,162 +263,165 @@ public struct MainContainerView: View {
                 state.webViewPool.syncThemeToAll(isDark: newValue == .dark)
             }
         }
-        .sheet(item: $state.editingAccount) { acct in
-            AccountConfigView(account: acct)
+        .sheet(item: activeSheetBinding) { route in
+            switch route {
+            case .editingAccount(let acct):
+                AccountConfigView(account: acct)
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
+            case .fingerprint(let acct):
+                FingerprintConfigView(account: acct) { fp, openCheck in
+                    state.saveAccountFingerprint(accountId: acct.id, fingerprint: fp, openCheckPage: openCheck)
+                }
                 .environmentObject(state)
                 .appleSheetChrome(palette: p)
-        }
-        .sheet(isPresented: $state.showAddAccountSheet) {
-            AddAccountSheetView()
-                .environmentObject(state)
-                .appleSheetChrome(palette: p)
-        }
-        .sheet(isPresented: $state.showBookmarksSheet) {
-            BookmarksSheetView()
-                .environmentObject(state)
-                .appleSheetChrome(palette: p)
-        }
-        .sheet(isPresented: $state.showGlobalSettings) {
-            GlobalSettingsView()
-                .environmentObject(state)
-                .appleSheetChrome(palette: p)
-        }
-        .sheet(isPresented: $state.showDownloadsSheet) {
-            DownloadsSheetView()
-                .environmentObject(state)
-                .appleSheetChrome(palette: p)
-        }
-        .sheet(isPresented: $state.showTaskBoard) {
-            TaskBoardSheetView()
-                .environmentObject(state)
-                .appleSheetChrome(palette: p)
-        }
-        .sheet(isPresented: $state.showMergedPoolConfig) {
-            MergedPoolConfigView(existing: state.editingPool)
-                .environmentObject(state)
-                .appleSheetChrome(palette: p)
-        }
-        .sheet(isPresented: $state.showPoolThreads) {
-            if let pool = state.activeMergedPool {
+            case .addAccount:
+                AddAccountSheetView()
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
+            case .bookmarks:
+                BookmarksSheetView()
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
+            case .globalSettings:
+                GlobalSettingsView()
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
+            case .downloads:
+                DownloadsSheetView()
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
+            case .taskBoard:
+                TaskBoardSheetView()
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
+            case .mergedPoolConfig:
+                MergedPoolConfigView(existing: state.editingPool)
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
+            case .poolThreads(let pool):
                 MergedPoolThreadsSheet(pool: pool)
                     .environmentObject(state)
                     .appleSheetChrome(palette: p)
-            }
-        }
-        .sheet(isPresented: $state.showSharedSpaces) {
-            SharedSpaceView()
-                .environmentObject(state)
-                .appleSheetChrome(palette: p)
-        }
-        .sheet(isPresented: $state.showWorkflows) {
-            WorkflowView()
-                .environmentObject(state)
-                .appleSheetChrome(palette: p)
-        }
-        .sheet(isPresented: $state.showPlugins) {
-            PluginsView()
-                .environmentObject(state)
-                .appleSheetChrome(palette: p)
-        }
-        .sheet(isPresented: Binding(
-            get: { shareDownloadURL != nil },
-            set: { if !$0 { shareDownloadURL = nil } }
-        )) {
-            if let fileURL = shareDownloadURL {
+            case .sharedSpaces:
+                SharedSpaceView()
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
+            case .workflows:
+                WorkflowView()
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
+            case .plugins:
+                PluginsView()
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
+            case .shareDownload(let fileURL):
                 ActivityShareSheet(items: [fileURL])
             }
         }
         .fullScreenCover(item: $state.activePlugin) { plugin in
             PluginHostView(plugin: plugin).environmentObject(state)
         }
-        .alert(isPresented: $state.showUpdateAlert) {
-            let info = state.pendingUpdate
-            return Alert(
-                title: Text(Strings.t("发现新版本 \(info?.tagName ?? "")", "Update Available \(info?.tagName ?? "")", langPref: state.languagePref)),
-                message: Text(info?.notes ?? ""),
-                primaryButton: .default(Text(Strings.t("前往下载", "Download", langPref: state.languagePref))) {
-                    if let urlStr = info?.ipaURL.isEmpty == false ? info?.ipaURL : info?.htmlURL,
-                       let u = URL(string: urlStr) {
-                        UIApplication.shared.open(u)
-                    }
-                },
-                secondaryButton: .cancel(Text(Strings.t("暂不更新", "Later", langPref: state.languagePref))) {
-                    if let tag = info?.tagName { state.store.ignoredUpdateTag = tag }
+        .background(
+            Color.clear
+                .alert(isPresented: $state.showUpdateAlert) {
+                    let info = state.pendingUpdate
+                    return Alert(
+                        title: Text(Strings.t("发现新版本 \(info?.tagName ?? "")", "Update Available \(info?.tagName ?? "")", langPref: state.languagePref)),
+                        message: Text(info?.notes ?? ""),
+                        primaryButton: .default(Text(Strings.t("前往下载", "Download", langPref: state.languagePref))) {
+                            if let urlStr = info?.ipaURL.isEmpty == false ? info?.ipaURL : info?.htmlURL,
+                               let u = URL(string: urlStr) {
+                                UIApplication.shared.open(u)
+                            }
+                        },
+                        secondaryButton: .cancel(Text(Strings.t("暂不更新", "Later", langPref: state.languagePref))) {
+                            if let tag = info?.tagName { state.store.ignoredUpdateTag = tag }
+                        }
+                    )
                 }
-            )
-        }
-        .alert(isPresented: Binding(
-            get: { state.balanceConfirmPoolId != nil },
-            set: { if !$0 { state.balanceConfirmPoolId = nil } }
-        )) {
-            let poolId = state.balanceConfirmPoolId ?? ""
-            return Alert(
-                title: Text(Strings.t("周额已全部耗尽", "All Weekly Quotas Exhausted", langPref: state.languagePref)),
-                message: Text(Strings.t("联合工作组内所有账号周额已用完。是否确认切换至付费余额模式继续？", "All members have exhausted weekly quotas. Switch to paid balance mode?", langPref: state.languagePref)),
-                primaryButton: .default(Text(Strings.t("确认使用余额", "Use Balance", langPref: state.languagePref))) {
-                    state.mergedPools.confirmBalanceMode(poolId: poolId, confirmed: true)
-                    let decision = state.mergedPools.evaluateQuotaAction(poolId: poolId, currentAccountId: state.currentAccountId)
-                    if let target = decision.targetAccountId {
-                        state.switchAccount(id: target)
-                    }
-                    state.refreshPools()
-                    state.balanceConfirmPoolId = nil
-                },
-                secondaryButton: .cancel(Text(Strings.t("取消", "Cancel", langPref: state.languagePref))) {
-                    state.balanceConfirmPoolId = nil
+        )
+        .background(
+            Color.clear
+                .alert(isPresented: Binding(
+                    get: { state.balanceConfirmPoolId != nil },
+                    set: { if !$0 { state.balanceConfirmPoolId = nil } }
+                )) {
+                    let poolId = state.balanceConfirmPoolId ?? ""
+                    return Alert(
+                        title: Text(Strings.t("周额已全部耗尽", "All Weekly Quotas Exhausted", langPref: state.languagePref)),
+                        message: Text(Strings.t("联合工作组内所有账号周额已用完。是否确认切换至付费余额模式继续？", "All members have exhausted weekly quotas. Switch to paid balance mode?", langPref: state.languagePref)),
+                        primaryButton: .default(Text(Strings.t("确认使用余额", "Use Balance", langPref: state.languagePref))) {
+                            state.mergedPools.confirmBalanceMode(poolId: poolId, confirmed: true)
+                            let decision = state.mergedPools.evaluateQuotaAction(poolId: poolId, currentAccountId: state.currentAccountId)
+                            if let target = decision.targetAccountId {
+                                state.switchAccount(id: target)
+                            }
+                            state.refreshPools()
+                            state.balanceConfirmPoolId = nil
+                        },
+                        secondaryButton: .cancel(Text(Strings.t("取消", "Cancel", langPref: state.languagePref))) {
+                            state.balanceConfirmPoolId = nil
+                        }
+                    )
                 }
-            )
-        }
-        .alert(
-            Strings.t("确认下载文件？", "Download File?", langPref: state.languagePref),
-            isPresented: Binding(
-                get: { state.downloadManager.pendingConfirmation != nil },
-                set: { _ in }
-            ),
-            presenting: state.downloadManager.pendingConfirmation
-        ) { req in
-            Button(Strings.t("下载", "Download", langPref: state.languagePref)) {
-                state.downloadManager.confirmPendingDownload(id: req.id)
-            }
-            Button(Strings.t("取消", "Cancel", langPref: state.languagePref), role: .cancel) {
-                state.downloadManager.cancelPendingDownload(id: req.id)
-            }
-        } message: { req in
-            let zh = Strings.isZh(state.languagePref)
-            let sizeText = req.totalBytes > 0
-                ? MediaDownloadManager.formatByteCount(req.totalBytes)
-                : (zh ? "大小未知" : "Unknown")
-            let sourceText = req.sourceHost.isEmpty
-                ? (zh ? "当前网页" : "Current page")
-                : req.sourceHost
-            Text(zh
-                 ? "文件名：\(req.fileName)\n大小：\(sizeText)\n来源：\(sourceText)"
-                 : "File: \(req.fileName)\nSize: \(sizeText)\nSource: \(sourceText)")
-        }
-        .alert(
-            Strings.t("允许跳转到外部应用？", "Allow Opening External App?", langPref: state.languagePref),
-            isPresented: Binding(
-                get: { state.pendingExternalJump != nil },
-                set: { if !$0 { state.denyPendingExternalJump(blockForSession: false) } }
-            ),
-            presenting: state.pendingExternalJump
-        ) { jump in
-            Button(Strings.t("允许跳转", "Allow", langPref: state.languagePref)) {
-                state.allowPendingExternalJump()
-            }
-            Button(Strings.t("本次会话不再提示「\(jump.appName)」", "Block \(jump.appName) This Session", langPref: state.languagePref), role: .destructive) {
-                state.denyPendingExternalJump(blockForSession: true)
-            }
-            Button(Strings.t("拒绝", "Deny", langPref: state.languagePref), role: .cancel) {
-                state.denyPendingExternalJump(blockForSession: false)
-            }
-        } message: { jump in
-            Text(Strings.t(
-                "当前网页请求打开「\(jump.appName)」：\n\(jump.url.absoluteString)",
-                "This page wants to open \"\(jump.appName)\":\n\(jump.url.absoluteString)",
-                langPref: state.languagePref
-            ))
-        }
+        )
+        .background(
+            Color.clear
+                .alert(
+                    Strings.t("确认下载文件？", "Download File?", langPref: state.languagePref),
+                    isPresented: Binding(
+                        get: { state.downloadManager.pendingConfirmation != nil },
+                        set: { _ in }
+                    ),
+                    presenting: state.downloadManager.pendingConfirmation
+                ) { req in
+                    Button(Strings.t("下载", "Download", langPref: state.languagePref)) {
+                        state.downloadManager.confirmPendingDownload(id: req.id)
+                    }
+                    Button(Strings.t("取消", "Cancel", langPref: state.languagePref), role: .cancel) {
+                        state.downloadManager.cancelPendingDownload(id: req.id)
+                    }
+                } message: { req in
+                    let zh = Strings.isZh(state.languagePref)
+                    let sizeText = req.totalBytes > 0
+                        ? MediaDownloadManager.formatByteCount(req.totalBytes)
+                        : (zh ? "大小未知" : "Unknown")
+                    let sourceText = req.sourceHost.isEmpty
+                        ? (zh ? "当前网页" : "Current page")
+                        : req.sourceHost
+                    Text(zh
+                         ? "文件名：\(req.fileName)\n大小：\(sizeText)\n来源：\(sourceText)"
+                         : "File: \(req.fileName)\nSize: \(sizeText)\nSource: \(sourceText)")
+                }
+        )
+        .background(
+            Color.clear
+                .alert(
+                    Strings.t("允许跳转到外部应用？", "Allow Opening External App?", langPref: state.languagePref),
+                    isPresented: Binding(
+                        get: { state.pendingExternalJump != nil },
+                        set: { if !$0 { state.denyPendingExternalJump(blockForSession: false) } }
+                    ),
+                    presenting: state.pendingExternalJump
+                ) { jump in
+                    Button(Strings.t("允许跳转", "Allow", langPref: state.languagePref)) {
+                        state.allowPendingExternalJump()
+                    }
+                    Button(Strings.t("本次会话不再提示「\(jump.appName)」", "Block \(jump.appName) This Session", langPref: state.languagePref), role: .destructive) {
+                        state.denyPendingExternalJump(blockForSession: true)
+                    }
+                    Button(Strings.t("拒绝", "Deny", langPref: state.languagePref), role: .cancel) {
+                        state.denyPendingExternalJump(blockForSession: false)
+                    }
+                } message: { jump in
+                    Text(Strings.t(
+                        "当前网页请求打开「\(jump.appName)」：\n\(jump.url.absoluteString)",
+                        "This page wants to open \"\(jump.appName)\":\n\(jump.url.absoluteString)",
+                        langPref: state.languagePref
+                    ))
+                }
+        )
     }
 
     private func leftRail(palette p: ThemePalette) -> some View {
@@ -535,6 +610,28 @@ public struct MainContainerView: View {
                     }
                     .buttonStyle(ApplePressButtonStyle())
                 }
+
+                Button {
+                    state.showDownloadsSheet = true
+                } label: {
+                    let dlCount = state.downloadManager.activeDownloads.count
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 15))
+                            .foregroundColor(dlCount > 0 ? p.blue : p.iconPrimary)
+                            .frame(width: 34, height: 34)
+                        if dlCount > 0 {
+                            Text("\(dlCount)")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundColor(p.accentText)
+                                .padding(3)
+                                .background(Circle().fill(p.blue))
+                                .offset(x: 2, y: -2)
+                        }
+                    }
+                }
+                .buttonStyle(ApplePressButtonStyle())
+                .accessibilityLabel(Strings.t("下载", "Downloads", langPref: state.languagePref))
 
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
@@ -767,7 +864,9 @@ public struct MainContainerView: View {
                 }
 
                 Button {
-                    state.showDownloadsSheet = true
+                    state.presentAfterMenuDismiss {
+                        state.showDownloadsSheet = true
+                    }
                 } label: {
                     let activeCount = state.downloadManager.activeDownloads.count
                     Label(
@@ -775,6 +874,21 @@ public struct MainContainerView: View {
                             ? (zh ? "下载（\(activeCount) 进行中）" : "Downloads (\(activeCount) active)")
                             : (zh ? "下载" : "Downloads"),
                         systemImage: "arrow.down.circle"
+                    )
+                }
+
+                Button {
+                    state.presentAfterMenuDismiss {
+                        if let acct = state.currentAccount {
+                            state.fingerprintEditingAccount = acct
+                        }
+                    }
+                } label: {
+                    let fp = state.currentAccount?.fingerprint
+                    let suffix = (fp?.enabled == true) ? " · \(fp!.shortBadgeText(zh: zh))" : ""
+                    Label(
+                        (zh ? "指纹伪装" : "Fingerprint") + suffix,
+                        systemImage: "shield.lefthalf.filled"
                     )
                 }
 

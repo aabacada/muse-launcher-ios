@@ -773,4 +773,84 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertEqual(scanned.map(\.fileName), ["newer.ipa", "older.zip"])
         XCTAssertEqual(scanned.map(\.fileSize), [256, 100])
     }
+
+    func testBuiltInDownloadDirectorySubfoldersAndRename() throws {
+        XCTAssertTrue(AppUpdateHelper.isNewerVersion(remote: "v26.1229.3", current: "26.1229.2"))
+        XCTAssertEqual(MediaDownloadManager.sanitizeRelativeSubpath("/../IPA/../Releases/"), "IPA/Releases")
+
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("muse_builtin_dl_\(UUID().uuidString)", isDirectory: true)
+        let sub = tempRoot.appendingPathComponent("IPA", isDirectory: true)
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        try Data(repeating: 7, count: 64).write(to: sub.appendingPathComponent("app.ipa"))
+        try Data(repeating: 9, count: 128).write(to: tempRoot.appendingPathComponent("notes.pdf"))
+
+        let scanned = MediaDownloadManager.scanDirectory(in: tempRoot)
+        XCTAssertEqual(scanned.folders.map(\.name), ["IPA"])
+        XCTAssertEqual(scanned.folders.first?.fileCount, 1)
+        XCTAssertEqual(scanned.files.map(\.fileName), ["notes.pdf"])
+        XCTAssertEqual(scanned.files.first?.fileSize, 128)
+    }
+
+    func testAccountFingerprintPresetsLanguageSwitchRiskAndPersistence() {
+        // All 7 region presets exist & evaluate cleanly
+        XCTAssertEqual(FingerprintRegion.allCases.count, 7)
+        let us = AccountFingerprint.preset(for: .us)
+        let jp = AccountFingerprint.preset(for: .jp)
+        let cn = AccountFingerprint.preset(for: .cn)
+        let hk = AccountFingerprint.preset(for: .hk)
+        let sg = AccountFingerprint.preset(for: .sg)
+        let kr = AccountFingerprint.preset(for: .kr)
+        let gb = AccountFingerprint.preset(for: .gb)
+
+        XCTAssertEqual(us.evaluateRisk().totalScore, 0)
+        XCTAssertEqual(us.evaluateRisk().tier, .low)
+        XCTAssertEqual(jp.evaluateRisk().totalScore, 0)
+        XCTAssertEqual(kr.evaluateRisk().totalScore, 0)
+        XCTAssertEqual(gb.evaluateRisk().totalScore, 0)
+        XCTAssertEqual(sg.evaluateRisk().totalScore, 2) // UTC+8 offset only
+        XCTAssertEqual(hk.evaluateRisk().tier, .low)
+        XCTAssertEqual(cn.evaluateRisk().tier, .high)
+        XCTAssertGreaterThanOrEqual(cn.evaluateRisk().totalScore, 61)
+
+        // 2-button language toggle preserves base region signals & restores presetKey cleanly
+        var customJP = jp
+        XCTAssertTrue(customJP.isUsingRegionDefaultLanguage)
+        customJP.applySimplifiedChineseLanguage()
+        XCTAssertEqual(customJP.timezone, "Asia/Tokyo")
+        XCTAssertEqual(customJP.presetKey, "custom")
+        XCTAssertTrue(customJP.isUsingSimplifiedChineseLanguage)
+        XCTAssertEqual(customJP.languages, "zh-CN, zh-Hans-CN, ja-JP")
+        customJP.applyRegionDefaultLanguage()
+        XCTAssertEqual(customJP.presetKey, "JP")
+        XCTAssertEqual(customJP.languages, "ja-JP, ja, en-US")
+
+        // Proxy region inference
+        XCTAssertEqual(AccountFingerprint.inferRegion(fromProxy: "vless://uuid@example.com:443#🇺🇸US-LA"), .us)
+        XCTAssertEqual(AccountFingerprint.inferRegion(fromProxy: "trojan://pw@jp-tokyo.example.com:443#Japan01"), .jp)
+        XCTAssertEqual(AccountFingerprint.inferRegion(fromProxy: "ss://abc@host:8388#Singapore"), .sg)
+        XCTAssertEqual(AccountFingerprint.inferRegion(fromProxy: "https://user:pass@127.0.0.1:7890"), nil)
+
+        // JS spoof script generation
+        let js = WebViewBridgeShims.fingerprintSpoofScript(for: us)
+        XCTAssertTrue(js.contains("America/Los_Angeles"))
+        XCTAssertTrue(js.contains("getTimezoneOffset"))
+        XCTAssertTrue(js.contains("Intl.DateTimeFormat"))
+
+        // AccountJsonCodec round-trip & backward compatibility
+        let acctWithFP = Account(id: 10, name: "Claude US", avatar: "C", proxy: "", tags: ["ai"], homeURL: "https://claude.ai/", fingerprint: customJP)
+        let json = AccountJsonCodec.toJson([acctWithFP])
+        XCTAssertNotNil(json)
+        let decoded = AccountJsonCodec.fromJsonOrNull(json)
+        XCTAssertEqual(decoded?.count, 1)
+        XCTAssertEqual(decoded?.first?.fingerprint, customJP)
+
+        // Legacy JSON without fingerprint key still decodes with nil fingerprint
+        let legacyJSON = "[{\"id\":1,\"name\":\"Legacy\",\"avatar\":\"L\",\"proxy\":\"\",\"tags\":[],\"home_url\":\"https://muse.ai/\"}]"
+        let legacyDecoded = AccountJsonCodec.fromJsonOrNull(legacyJSON)
+        XCTAssertEqual(legacyDecoded?.count, 1)
+        XCTAssertNil(legacyDecoded?.first?.fingerprint)
+    }
 }

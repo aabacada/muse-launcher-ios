@@ -498,6 +498,7 @@ public final class AccountsStore {
                     existing.tags = src.tags
                     existing.homeURL = src.homeURL
                     if let gid = resolvedGroupId { existing.groupId = gid }
+                    if let fp = src.fingerprint { existing.fingerprint = fp }
                     accounts[idx] = existing
                 } else {
                     let created = Account(
@@ -509,7 +510,8 @@ public final class AccountsStore {
                         proxy: src.proxy,
                         tags: src.tags,
                         homeURL: src.homeURL,
-                        groupId: resolvedGroupId
+                        groupId: resolvedGroupId,
+                        fingerprint: src.fingerprint
                     )
                     accounts.append(created)
                 }

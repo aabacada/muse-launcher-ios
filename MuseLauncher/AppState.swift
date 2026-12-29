@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 import UIKit
@@ -24,6 +25,7 @@ public final class AppState: ObservableObject {
     public let pluginManager = PluginManager()
     public let downloadManager = MediaDownloadManager()
     public let webViewPool = WebViewPoolManager()
+    private var downloadManagerCancellable: AnyCancellable?
 
     @Published public var accounts: [Account] = []
     @Published public var accountGroups: [AccountGroup] = []
@@ -82,6 +84,7 @@ public final class AppState: ObservableObject {
 
     // Navigation sheets
     @Published public var editingAccount: Account?
+    @Published public var fingerprintEditingAccount: Account?
     @Published public var showAddAccountSheet: Bool = false
     @Published public var showGlobalSettings: Bool = false
     @Published public var showDownloadsSheet: Bool = false
@@ -181,6 +184,11 @@ public final class AppState: ObservableObject {
         downloadManager.onCancelToken = { [weak self] token in
             self?.webViewPool.cancelDownloadToken(token)
         }
+        downloadManagerCancellable = downloadManager.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
         LocalLoopbackServer.shared.startIfNeeded()
 
         if let notice = store.takeLoadNotice() {
@@ -267,20 +275,28 @@ public final class AppState: ObservableObject {
         return acct
     }
 
+    public func presentAfterMenuDismiss(_ action: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: action)
+    }
+
     public func saveAccount(_ updated: Account) {
         let old = store.findById(updated.id)
         let oldProxy = old?.proxy
         let oldHomeURL = old?.homeURL
+        let oldFingerprint = old?.fingerprint
+        let preservedLiveURL = (oldHomeURL == updated.homeURL)
+            ? webViewPool.existingWebView(forAccountId: updated.id)?.url?.absoluteString
+            : nil
         store.updateAccount(updated)
         accounts = store.accounts
         if let newGid = updated.groupId, !newGid.isEmpty, newGid != old?.groupId {
             expandedGroupIds.insert(newGid)
         }
         let runtimeChanged = EmbeddedProxyRuntime.shared.sync(accounts: accounts)
-        if oldProxy != updated.proxy || runtimeChanged {
+        if oldProxy != updated.proxy || oldFingerprint != updated.fingerprint || runtimeChanged {
             webViewPool.destroyWebView(forAccountId: updated.id)
             if !isBlankStartScreen && updated.id == currentAccountId {
-                _ = webViewPool.webView(for: updated)
+                _ = webViewPool.webView(for: updated, initialURL: preservedLiveURL ?? updated.homeURL)
                 webViewPool.syncNavigationStateToAppState(accountId: updated.id)
             }
         } else if oldHomeURL != updated.homeURL {
@@ -293,6 +309,39 @@ public final class AppState: ObservableObject {
                 isExternalPage = false
             }
         }
+    }
+
+    public func saveAccountFingerprint(accountId: Int64, fingerprint: AccountFingerprint, openCheckPage: Bool = false) {
+        guard var acct = store.findById(accountId) else { return }
+        let oldFP = acct.fingerprint
+        acct.fingerprint = fingerprint
+        store.updateAccount(acct)
+        accounts = store.accounts
+
+        let targetURL: String?
+        if openCheckPage {
+            targetURL = AccountFingerprint.checkPageURL
+        } else {
+            targetURL = webViewPool.existingWebView(forAccountId: accountId)?.url?.absoluteString ?? acct.homeURL
+        }
+
+        if oldFP != fingerprint || openCheckPage {
+            webViewPool.destroyWebView(forAccountId: accountId)
+            if openCheckPage {
+                isBlankStartScreen = false
+                activeMergedPoolId = nil
+                currentAccountId = accountId
+                store.setCurrentId(accountId)
+            }
+            if !isBlankStartScreen && accountId == currentAccountId {
+                _ = webViewPool.webView(for: acct, initialURL: targetURL)
+                webViewPool.syncNavigationStateToAppState(accountId: accountId)
+            }
+        }
+        let zh = Strings.isZh(languagePref)
+        showToast(fingerprint.enabled
+                  ? (zh ? "指纹配置已应用：\(fingerprint.shortBadgeText(zh: true))" : "Fingerprint applied: \(fingerprint.shortBadgeText(zh: false))")
+                  : (zh ? "已恢复跟随真实设备" : "Restored real device fingerprint"))
     }
 
     public func deleteAccount(id: Int64) {

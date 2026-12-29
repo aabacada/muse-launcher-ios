@@ -2,9 +2,9 @@ import Foundation
 import Photos
 import UIKit
 
-/// Streamed download manager supporting native `WKDownload`, `blob:`, `data:`, and `http(s):` downloads.
-/// Provides confirmation prompts, smoothed real-time transfer speed, multi-task active tracking,
-/// and local directory browsing/sharing/deletion.
+/// Dual-engine download manager supporting native `WKDownload` (with WebView cookies & account proxy),
+/// `URLSessionDownloadDelegate` (real-time speed for manual/direct URLs), `blob:`/`data:` streams,
+/// and a full built-in directory manager (subfolders, search, rename, delete, QuickLook preview).
 public final class MediaDownloadManager: ObservableObject {
     public struct PendingDownloadRequest: Identifiable, Equatable {
         public let id: String
@@ -25,6 +25,28 @@ public final class MediaDownloadManager: ObservableObject {
             self.totalBytes = totalBytes
             self.sourceHost = sourceHost
             self.sourceURL = sourceURL
+        }
+    }
+
+    public struct LocalFolder: Identifiable, Equatable {
+        public let id: String
+        public let url: URL
+        public let name: String
+        public let fileCount: Int
+        public let modifiedAt: Date
+
+        public init(
+            id: String,
+            url: URL,
+            name: String,
+            fileCount: Int,
+            modifiedAt: Date
+        ) {
+            self.id = id
+            self.url = url
+            self.name = name
+            self.fileCount = fileCount
+            self.modifiedAt = modifiedAt
         }
     }
 
@@ -62,6 +84,7 @@ public final class MediaDownloadManager: ObservableObject {
         public var sourceHost: String
         public var bytesPerSecond: Double
         public var startedAt: Date
+        public var engineLabel: String
 
         public init(
             id: String,
@@ -74,7 +97,8 @@ public final class MediaDownloadManager: ObservableObject {
             errorMessage: String?,
             sourceHost: String = "",
             bytesPerSecond: Double = 0,
-            startedAt: Date = Date()
+            startedAt: Date = Date(),
+            engineLabel: String = "WKDownload"
         ) {
             self.id = id
             self.fileName = fileName
@@ -87,6 +111,7 @@ public final class MediaDownloadManager: ObservableObject {
             self.sourceHost = sourceHost
             self.bytesPerSecond = bytesPerSecond
             self.startedAt = startedAt
+            self.engineLabel = engineLabel
         }
 
         public var progress: Double {
@@ -113,12 +138,93 @@ public final class MediaDownloadManager: ObservableObject {
         }
     }
 
+    private final class DirectTaskContext {
+        let token: String
+        let guessedName: String
+        let targetRelativeSubpath: String
+        let customBookmark: String?
+        let urlSession: URLSession
+        var task: URLSessionDownloadTask?
+        var cancelled = false
+
+        init(
+            token: String,
+            guessedName: String,
+            targetRelativeSubpath: String,
+            customBookmark: String?,
+            urlSession: URLSession
+        ) {
+            self.token = token
+            self.guessedName = guessedName
+            self.targetRelativeSubpath = targetRelativeSubpath
+            self.customBookmark = customBookmark
+            self.urlSession = urlSession
+        }
+    }
+
+    private final class DirectDownloadDelegate: NSObject, URLSessionDownloadDelegate {
+        weak var manager: MediaDownloadManager?
+        let token: String
+
+        init(manager: MediaDownloadManager, token: String) {
+            self.manager = manager
+            self.token = token
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            downloadTask: URLSessionDownloadTask,
+            didWriteData bytesWritten: Int64,
+            totalBytesWritten: Int64,
+            totalBytesExpectedToWrite: Int64
+        ) {
+            let total = totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : 0
+            manager?.updateNativeDownloadProgress(token: token, downloadedBytes: totalBytesWritten, totalBytes: total)
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+            guard let manager else { return }
+            let resp = downloadTask.response
+            let mime = (resp as? HTTPURLResponse)?.mimeType ?? MergedPoolBridgeHelper.guessMime(fromName: resp?.suggestedFilename ?? "file")
+            let fallbackName = downloadTask.originalRequest?.url?.lastPathComponent ?? "muse_file"
+            let suggested = resp?.suggestedFilename ?? fallbackName
+            let resolvedName = MediaDownloadManager.resolveFileName(suggested: suggested, mimeType: mime)
+
+            // Copy out of URLSession's ephemeral location before delegate method returns.
+            let stableTemp = manager.fm.temporaryDirectory.appendingPathComponent("direct_\(token)_\(resolvedName)")
+            try? manager.fm.removeItem(at: stableTemp)
+            do {
+                try manager.fm.moveItem(at: location, to: stableTemp)
+            } catch {
+                try? manager.fm.copyItem(at: location, to: stableTemp)
+            }
+            manager.completeDirectTask(token: token, tempURL: stableTemp, fileName: resolvedName, mimeType: mime)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            guard let manager else { return }
+            if let error {
+                let nsErr = error as NSError
+                if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+                    manager.cleanupDirectTask(token: token)
+                    return
+                }
+                manager.failDirectTask(token: token, message: error.localizedDescription)
+            } else {
+                manager.cleanupDirectTask(token: token)
+            }
+        }
+    }
+
     @Published public var bannerDownload: ActiveDownload?
     @Published public var activeDownloads: [ActiveDownload] = []
+    @Published public var completedFolders: [LocalFolder] = []
     @Published public var completedFiles: [LocalDownloadedFile] = []
+    @Published public var currentRelativeSubpath: String = ""
     @Published public var pendingConfirmation: PendingDownloadRequest?
 
     private var sessions: [String: Session] = [:]
+    private var directTasks: [String: DirectTaskContext] = [:]
     private var speedSamples: [String: (timestamp: TimeInterval, bytes: Int64, smoothedBps: Double)] = [:]
     private var pendingQueue: [(request: PendingDownloadRequest, decision: (Bool) -> Void)] = []
     private let queue = DispatchQueue(label: "com.aabacada.muselauncher.download")
@@ -144,7 +250,11 @@ public final class MediaDownloadManager: ObservableObject {
         "application/vnd.android.package-archive",
         "application/x-msdownload",
         "application/x-debian-package",
-        "application/x-rpm"
+        "application/x-rpm",
+        "application/x-ios-app",
+        "application/x-itunes-ipa",
+        "application/x-bzip2",
+        "application/x-xz"
     ]
 
     private static let downloadableFileExtensions: Set<String> = [
@@ -222,40 +332,63 @@ public final class MediaDownloadManager: ObservableObject {
         return instant
     }
 
-    public static func scanFiles(in directory: URL) -> [LocalDownloadedFile] {
+    public static func sanitizeRelativeSubpath(_ raw: String) -> String {
+        raw.split(separator: "/")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+            .joined(separator: "/")
+    }
+
+    public static func scanDirectory(in directory: URL) -> (folders: [LocalFolder], files: [LocalDownloadedFile]) {
         let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isHiddenKey, .fileSizeKey, .contentModificationDateKey]
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isHiddenKey, .fileSizeKey, .contentModificationDateKey]
         guard let urls = try? fm.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles]
         ) else {
-            return []
+            return ([], [])
         }
-        var result: [LocalDownloadedFile] = []
-        result.reserveCapacity(urls.count)
+        var folders: [LocalFolder] = []
+        var files: [LocalDownloadedFile] = []
         for url in urls {
             guard let values = try? url.resourceValues(forKeys: Set(keys)),
-                  values.isRegularFile == true,
                   values.isHidden != true else {
                 continue
             }
-            let size = Int64(values.fileSize ?? 0)
             let modified = values.contentModificationDate ?? Date.distantPast
-            result.append(LocalDownloadedFile(
-                id: url.path,
-                url: url,
-                fileName: url.lastPathComponent,
-                fileSize: max(0, size),
-                modifiedAt: modified
-            ))
+            if values.isDirectory == true {
+                let subCount = ((try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]))?.count) ?? 0
+                folders.append(LocalFolder(
+                    id: url.path,
+                    url: url,
+                    name: url.lastPathComponent,
+                    fileCount: subCount,
+                    modifiedAt: modified
+                ))
+            } else if values.isRegularFile == true {
+                let size = Int64(values.fileSize ?? 0)
+                files.append(LocalDownloadedFile(
+                    id: url.path,
+                    url: url,
+                    fileName: url.lastPathComponent,
+                    fileSize: max(0, size),
+                    modifiedAt: modified
+                ))
+            }
         }
-        return result.sorted { lhs, rhs in
+        folders.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        files.sort { lhs, rhs in
             if lhs.modifiedAt != rhs.modifiedAt {
                 return lhs.modifiedAt > rhs.modifiedAt
             }
             return lhs.fileName.localizedCaseInsensitiveCompare(rhs.fileName) == .orderedAscending
         }
+        return (folders, files)
+    }
+
+    public static func scanFiles(in directory: URL) -> [LocalDownloadedFile] {
+        scanDirectory(in: directory).files
     }
 
     // MARK: - Download Confirmation Queue (Main Thread)
@@ -395,7 +528,8 @@ public final class MediaDownloadManager: ObservableObject {
                 errorMessage: nil,
                 sourceHost: sourceHost,
                 bytesPerSecond: 0,
-                startedAt: Date()
+                startedAt: Date(),
+                engineLabel: "WKDownload"
             )
             self.upsertActiveDownloadOnMain(dl)
             self.bannerDownload = dl
@@ -415,12 +549,14 @@ public final class MediaDownloadManager: ObservableObject {
         mimeType: String,
         customFolderBookmarkBase64: String?
     ) {
+        let targetSub = currentRelativeSubpath
         queue.async {
             self.persistCompletedFile(
                 tempURL: tempURL,
                 fileName: fileName,
                 mimeType: mimeType,
                 token: token,
+                targetRelativeSubpath: targetSub,
                 customBookmark: customFolderBookmarkBase64
             )
         }
@@ -467,7 +603,7 @@ public final class MediaDownloadManager: ObservableObject {
         }
     }
 
-    // MARK: - Local Directory Browsing, Sharing & Deletion
+    // MARK: - Built-in Directory Browsing, Subfolders, Rename, Sharing & Deletion
 
     public func defaultDownloadsDirectory() -> URL {
         let dir = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -476,35 +612,132 @@ public final class MediaDownloadManager: ObservableObject {
         return dir
     }
 
-    private func withResolvedDirectory<T>(customFolderBookmarkBase64: String?, body: (URL, Bool) -> T) -> T {
-        var targetDir = defaultDownloadsDirectory()
+    private func withResolvedDirectory<T>(
+        relativeSubpath: String = "",
+        customFolderBookmarkBase64: String?,
+        body: (URL, Bool) -> T
+    ) -> T {
+        var baseDir = defaultDownloadsDirectory()
         var accessing = false
         if let customFolderBookmarkBase64,
            let bData = Data(base64Encoded: customFolderBookmarkBase64) {
             var stale = false
             if let resolved = try? URL(resolvingBookmarkData: bData, bookmarkDataIsStale: &stale) {
                 accessing = resolved.startAccessingSecurityScopedResource()
-                targetDir = resolved
+                baseDir = resolved
             }
         }
         defer {
             if accessing {
-                targetDir.stopAccessingSecurityScopedResource()
+                baseDir.stopAccessingSecurityScopedResource()
             }
         }
+        let cleanSub = Self.sanitizeRelativeSubpath(relativeSubpath)
+        let targetDir = cleanSub.isEmpty ? baseDir : baseDir.appendingPathComponent(cleanSub, isDirectory: true)
         try? fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
         return body(targetDir, accessing)
     }
 
-    public func refreshCompletedFiles(customFolderBookmarkBase64: String?) {
-        queue.async {
-            let files = self.withResolvedDirectory(customFolderBookmarkBase64: customFolderBookmarkBase64) { dir, _ in
-                Self.scanFiles(in: dir)
-            }
-            DispatchQueue.main.async {
-                self.completedFiles = files
+    public func refreshDirectory(relativeSubpath: String? = nil, customFolderBookmarkBase64: String?) {
+        let effectiveSub = Self.sanitizeRelativeSubpath(relativeSubpath ?? currentRelativeSubpath)
+        DispatchQueue.main.async {
+            if self.currentRelativeSubpath != effectiveSub {
+                self.currentRelativeSubpath = effectiveSub
             }
         }
+        queue.async {
+            let scanned = self.withResolvedDirectory(
+                relativeSubpath: effectiveSub,
+                customFolderBookmarkBase64: customFolderBookmarkBase64
+            ) { dir, _ in
+                Self.scanDirectory(in: dir)
+            }
+            DispatchQueue.main.async {
+                self.completedFolders = scanned.folders
+                self.completedFiles = scanned.files
+            }
+        }
+    }
+
+    public func refreshCompletedFiles(customFolderBookmarkBase64: String?) {
+        refreshDirectory(relativeSubpath: nil, customFolderBookmarkBase64: customFolderBookmarkBase64)
+    }
+
+    @discardableResult
+    public func createSubfolder(
+        named rawName: String,
+        inRelativeSubpath: String,
+        customFolderBookmarkBase64: String?
+    ) -> Bool {
+        let cleanName = rawName
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty, cleanName != ".", cleanName != ".." else { return false }
+        var created = false
+        withResolvedDirectory(relativeSubpath: inRelativeSubpath, customFolderBookmarkBase64: customFolderBookmarkBase64) { dir, _ in
+            let folderURL = dir.appendingPathComponent(cleanName, isDirectory: true)
+            do {
+                try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
+                created = true
+            } catch {
+                created = false
+            }
+        }
+        if created {
+            refreshDirectory(relativeSubpath: inRelativeSubpath, customFolderBookmarkBase64: customFolderBookmarkBase64)
+        }
+        return created
+    }
+
+    @discardableResult
+    public func renameLocalFile(
+        _ file: LocalDownloadedFile,
+        to rawNewName: String,
+        customFolderBookmarkBase64: String?
+    ) -> Bool {
+        let cleanName = rawNewName
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty, cleanName != file.fileName else { return false }
+        var renamed = false
+        withResolvedDirectory(customFolderBookmarkBase64: customFolderBookmarkBase64) { _, _ in
+            let dest = file.url.deletingLastPathComponent().appendingPathComponent(cleanName)
+            guard !fm.fileExists(atPath: dest.path) else { return }
+            do {
+                try fm.moveItem(at: file.url, to: dest)
+                renamed = true
+            } catch {
+                renamed = false
+            }
+        }
+        if renamed {
+            refreshCompletedFiles(customFolderBookmarkBase64: customFolderBookmarkBase64)
+        }
+        return renamed
+    }
+
+    @discardableResult
+    public func deleteLocalFolder(_ folder: LocalFolder, customFolderBookmarkBase64: String?) -> Bool {
+        var deleted = false
+        withResolvedDirectory(customFolderBookmarkBase64: customFolderBookmarkBase64) { _, _ in
+            if fm.fileExists(atPath: folder.url.path) {
+                do {
+                    try fm.removeItem(at: folder.url)
+                    deleted = true
+                } catch {
+                    deleted = false
+                }
+            }
+        }
+        if deleted {
+            DispatchQueue.main.async {
+                self.completedFolders.removeAll { $0.id == folder.id }
+            }
+            refreshCompletedFiles(customFolderBookmarkBase64: customFolderBookmarkBase64)
+        }
+        return deleted
     }
 
     @discardableResult
@@ -530,7 +763,7 @@ public final class MediaDownloadManager: ObservableObject {
     }
 
     public func prepareShareableURL(for file: LocalDownloadedFile, customFolderBookmarkBase64: String?) -> URL? {
-        return withResolvedDirectory(customFolderBookmarkBase64: customFolderBookmarkBase64) { _, accessing in
+        withResolvedDirectory(customFolderBookmarkBase64: customFolderBookmarkBase64) { _, accessing in
             guard fm.fileExists(atPath: file.url.path) else { return nil }
             if accessing {
                 let tempShare = fm.temporaryDirectory.appendingPathComponent("share_\(file.fileName)")
@@ -544,9 +777,10 @@ public final class MediaDownloadManager: ObservableObject {
     }
 
     public func systemFilesAppURL(customFolderBookmarkBase64: String?) -> URL? {
-        let dirURL: URL = withResolvedDirectory(customFolderBookmarkBase64: customFolderBookmarkBase64) { dir, _ in
-            dir
-        }
+        let dirURL: URL = withResolvedDirectory(
+            relativeSubpath: currentRelativeSubpath,
+            customFolderBookmarkBase64: customFolderBookmarkBase64
+        ) { dir, _ in dir }
         var comps = URLComponents(url: dirURL, resolvingAgainstBaseURL: false)
         comps?.scheme = "shareddocuments"
         return comps?.url
@@ -574,7 +808,8 @@ public final class MediaDownloadManager: ObservableObject {
                 isSavedToPhotos: false,
                 savedFileURL: nil,
                 errorMessage: nil,
-                startedAt: Date()
+                startedAt: Date(),
+                engineLabel: "Stream"
             )
             self.upsertActiveDownloadOnMain(dl)
             self.bannerDownload = dl
@@ -598,11 +833,19 @@ public final class MediaDownloadManager: ObservableObject {
     }
 
     public func finishDownload(token: String, customFolderBookmarkBase64: String?) {
+        let targetSub = currentRelativeSubpath
         queue.async {
             guard let s = self.sessions.removeValue(forKey: token), !s.cancelled else { return }
             try? s.handle?.close()
             s.handle = nil
-            self.persistCompletedFile(tempURL: s.tempURL, fileName: s.fileName, mimeType: s.mimeType, token: token, customBookmark: customFolderBookmarkBase64)
+            self.persistCompletedFile(
+                tempURL: s.tempURL,
+                fileName: s.fileName,
+                mimeType: s.mimeType,
+                token: token,
+                targetRelativeSubpath: targetSub,
+                customBookmark: customFolderBookmarkBase64
+            )
         }
     }
 
@@ -637,6 +880,11 @@ public final class MediaDownloadManager: ObservableObject {
                 try? s.handle?.close()
                 try? fm.removeItem(at: s.tempURL)
             }
+            if let d = directTasks.removeValue(forKey: token) {
+                d.cancelled = true
+                d.task?.cancel()
+                d.urlSession.invalidateAndCancel()
+            }
         }
         onCancelToken?(token)
         DispatchQueue.main.async {
@@ -648,16 +896,38 @@ public final class MediaDownloadManager: ObservableObject {
         }
     }
 
-    public func downloadDirectURL(_ url: URL, proxy: String?, accountId: Int64? = nil, customFolderBookmarkBase64: String?) {
-        let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
-        let tokStr = String(token)
+    // MARK: - URLSessionDownloadDelegate Engine (Direct/Manual URLs & Media)
+
+    public func downloadDirectURL(
+        _ url: URL,
+        targetRelativeSubpath: String = "",
+        proxy: String?,
+        accountId: Int64? = nil,
+        customFolderBookmarkBase64: String?
+    ) {
+        let token = "url_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(10).lowercased()
         let guessedName = url.lastPathComponent.isEmpty ? "muse_file" : url.lastPathComponent
         let host = url.host ?? ""
+
+        let cfg = ProxyHelper.makeURLSession(proxy: proxy, accountId: accountId, timeout: 120).configuration
+        let delegate = DirectDownloadDelegate(manager: self, token: token)
+        let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
+        let task = session.downloadTask(with: url)
+        let ctx = DirectTaskContext(
+            token: token,
+            guessedName: guessedName,
+            targetRelativeSubpath: Self.sanitizeRelativeSubpath(targetRelativeSubpath),
+            customBookmark: customFolderBookmarkBase64,
+            urlSession: session
+        )
+        ctx.task = task
+        queue.sync { directTasks[token] = ctx }
+
         DispatchQueue.main.async {
             self.cancelAutoDismiss()
-            self.speedSamples[tokStr] = (timestamp: ProcessInfo.processInfo.systemUptime, bytes: 0, smoothedBps: 0)
+            self.speedSamples[token] = (timestamp: ProcessInfo.processInfo.systemUptime, bytes: 0, smoothedBps: 0)
             let dl = ActiveDownload(
-                id: tokStr,
+                id: token,
                 fileName: guessedName,
                 downloadedBytes: 0,
                 totalBytes: 0,
@@ -667,36 +937,59 @@ public final class MediaDownloadManager: ObservableObject {
                 errorMessage: nil,
                 sourceHost: host,
                 bytesPerSecond: 0,
-                startedAt: Date()
+                startedAt: Date(),
+                engineLabel: "URLSession"
             )
             self.upsertActiveDownloadOnMain(dl)
             self.bannerDownload = dl
         }
-        Task {
-            let session = ProxyHelper.makeURLSession(proxy: proxy, accountId: accountId, timeout: 60)
-            defer { session.invalidateAndCancel() }
-            do {
-                let (temp, resp) = try await session.download(from: url)
-                let mime = (resp as? HTTPURLResponse)?.mimeType ?? MergedPoolBridgeHelper.guessMime(fromName: guessedName)
-                let name = Self.resolveFileName(suggested: resp.suggestedFilename ?? guessedName, mimeType: mime)
-                self.persistCompletedFile(tempURL: temp, fileName: name, mimeType: mime, token: tokStr, customBookmark: customFolderBookmarkBase64)
-            } catch {
-                DispatchQueue.main.async {
-                    self.removeActiveDownloadOnMain(token: tokStr)
-                    self.bannerDownload = ActiveDownload(
-                        id: tokStr,
-                        fileName: guessedName,
-                        downloadedBytes: 0,
-                        totalBytes: 0,
-                        isFinished: true,
-                        isSavedToPhotos: false,
-                        savedFileURL: nil,
-                        errorMessage: error.localizedDescription,
-                        sourceHost: host
-                    )
-                    self.scheduleAutoDismiss(token: tokStr, delay: 6.0)
-                }
-            }
+        task.resume()
+    }
+
+    private func completeDirectTask(token: String, tempURL: URL, fileName: String, mimeType: String) {
+        let ctx = queue.sync { directTasks.removeValue(forKey: token) }
+        guard let ctx, !ctx.cancelled else {
+            try? fm.removeItem(at: tempURL)
+            ctx?.urlSession.finishTasksAndInvalidate()
+            return
+        }
+        ctx.urlSession.finishTasksAndInvalidate()
+        queue.async {
+            self.persistCompletedFile(
+                tempURL: tempURL,
+                fileName: fileName,
+                mimeType: mimeType,
+                token: token,
+                targetRelativeSubpath: ctx.targetRelativeSubpath,
+                customBookmark: ctx.customBookmark
+            )
+        }
+    }
+
+    private func failDirectTask(token: String, message: String) {
+        let ctx = queue.sync { directTasks.removeValue(forKey: token) }
+        ctx?.urlSession.invalidateAndCancel()
+        let name = ctx?.guessedName ?? "download"
+        DispatchQueue.main.async {
+            self.removeActiveDownloadOnMain(token: token)
+            self.bannerDownload = ActiveDownload(
+                id: token,
+                fileName: name,
+                downloadedBytes: 0,
+                totalBytes: 0,
+                isFinished: true,
+                isSavedToPhotos: false,
+                savedFileURL: nil,
+                errorMessage: message,
+                engineLabel: "URLSession"
+            )
+            self.scheduleAutoDismiss(token: token, delay: 6.0)
+        }
+    }
+
+    private func cleanupDirectTask(token: String) {
+        if let ctx = queue.sync(execute: { directTasks.removeValue(forKey: token) }) {
+            ctx.urlSession.finishTasksAndInvalidate()
         }
     }
 
@@ -704,12 +997,19 @@ public final class MediaDownloadManager: ObservableObject {
         downloadDirectURL(url, proxy: proxy, customFolderBookmarkBase64: nil)
     }
 
-    private func persistCompletedFile(tempURL: URL, fileName: String, mimeType: String, token: String, customBookmark: String?) {
+    private func persistCompletedFile(
+        tempURL: URL,
+        fileName: String,
+        mimeType: String,
+        token: String,
+        targetRelativeSubpath: String = "",
+        customBookmark: String?
+    ) {
         let isImage = mimeType.lowercased().hasPrefix("image/") || ["png","jpg","jpeg","webp","gif"].contains(URL(fileURLWithPath: fileName).pathExtension.lowercased())
         let isVideo = mimeType.lowercased().hasPrefix("video/") || ["mp4","mov","webm"].contains(URL(fileURLWithPath: fileName).pathExtension.lowercased())
         let tempSize = ((try? fm.attributesOfItem(atPath: tempURL.path)[.size]) as? NSNumber)?.int64Value ?? 0
 
-        if (isImage || isVideo) && (customBookmark == nil || customBookmark!.isEmpty) {
+        if (isImage || isVideo) && (customBookmark == nil || customBookmark!.isEmpty) && targetRelativeSubpath.isEmpty {
             saveToPhotosAlbum(fileURL: tempURL, isVideo: isVideo) { ok in
                 try? self.fm.removeItem(at: tempURL)
                 DispatchQueue.main.async {
@@ -730,11 +1030,13 @@ public final class MediaDownloadManager: ObservableObject {
             return
         }
 
-        // Save into custom security-scoped folder if configured, otherwise Documents/Muse.
         var savedResult: (destName: String, shareURL: URL, fileSize: Int64)?
         var saveError: String?
 
-        withResolvedDirectory(customFolderBookmarkBase64: customBookmark) { targetDir, accessing in
+        withResolvedDirectory(
+            relativeSubpath: targetRelativeSubpath,
+            customFolderBookmarkBase64: customBookmark
+        ) { targetDir, accessing in
             var destURL = targetDir.appendingPathComponent(fileName)
             if fm.fileExists(atPath: destURL.path) {
                 let base = destURL.deletingPathExtension().lastPathComponent
@@ -761,7 +1063,7 @@ public final class MediaDownloadManager: ObservableObject {
         }
 
         if let saved = savedResult {
-            refreshCompletedFiles(customFolderBookmarkBase64: customBookmark)
+            refreshDirectory(relativeSubpath: nil, customFolderBookmarkBase64: customBookmark)
             DispatchQueue.main.async {
                 self.removeActiveDownloadOnMain(token: token)
                 self.bannerDownload = ActiveDownload(

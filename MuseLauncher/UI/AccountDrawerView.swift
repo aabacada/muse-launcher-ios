@@ -343,9 +343,16 @@ public struct AccountDrawerView: View {
                         state.isDrawerOpen = false
                         state.showSharedSpaces = true
                     }
-                    drawerToolButton(icon: "point.3.connected.trianglepath.dotted", label: zh ? "工作流" : "Flow", palette: p) {
+                    drawerToolButton(
+                        icon: "arrow.down.circle.fill",
+                        label: zh ? "下载" : "Downloads",
+                        badgeCount: state.downloadManager.activeDownloads.count,
+                        palette: p
+                    ) {
                         state.isDrawerOpen = false
-                        state.showWorkflows = true
+                        state.presentAfterMenuDismiss {
+                            state.showDownloadsSheet = true
+                        }
                     }
                     drawerToolButton(icon: "puzzlepiece.extension", label: zh ? "插件" : "Plugins", palette: p) {
                         state.isDrawerOpen = false
@@ -758,15 +765,26 @@ public struct AccountDrawerView: View {
         }
     }
 
-    private func drawerToolButton(icon: String, label: String, palette p: ThemePalette, action: @escaping () -> Void) -> some View {
+    private func drawerToolButton(icon: String, label: String, badgeCount: Int = 0, palette p: ThemePalette, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 16))
-                    .foregroundColor(p.iconPrimary)
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: icon)
+                        .font(.system(size: 16))
+                        .foregroundColor(badgeCount > 0 ? p.blue : p.iconPrimary)
+                    if badgeCount > 0 {
+                        Text("\(badgeCount)")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundColor(p.accentText)
+                            .padding(.horizontal, 3.5)
+                            .frame(minWidth: 13, minHeight: 13)
+                            .background(Capsule().fill(p.blue))
+                            .offset(x: 8, y: -5)
+                    }
+                }
                 Text(label)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundColor(p.textMuted)
+                    .foregroundColor(badgeCount > 0 ? p.blue : p.textMuted)
             }
             .frame(maxWidth: .infinity)
         }

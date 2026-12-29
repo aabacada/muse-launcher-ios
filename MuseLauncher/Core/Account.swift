@@ -19,6 +19,8 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
     public var homeURL: String
     /// Optional parent `AccountGroup.id` for left-rail folder grouping.
     public var groupId: String? = nil
+    /// Optional per-account browser fingerprint spoofing configuration (default nil = real device).
+    public var fingerprint: AccountFingerprint? = nil
     /// Runtime login state probed from site session cookies (not persisted).
     public var logged: Bool = false
 
@@ -40,6 +42,7 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
         tags: [String] = [],
         homeURL: String = MuseUrlHelper.startURL,
         groupId: String? = nil,
+        fingerprint: AccountFingerprint? = nil,
         logged: Bool = false
     ) {
         self.id = id
@@ -52,11 +55,12 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
         self.homeURL = MuseUrlHelper.normalizeAccountHomeURL(homeURL)
         let trimmedGroup = groupId?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.groupId = (trimmedGroup?.isEmpty == false) ? trimmedGroup : nil
+        self.fingerprint = fingerprint
         self.logged = logged
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, avatar, hasImage, shortcutToken = "shortcut_token", proxy, tags, homeURL = "home_url", groupId = "group_id"
+        case id, name, avatar, hasImage, shortcutToken = "shortcut_token", proxy, tags, homeURL = "home_url", groupId = "group_id", fingerprint
     }
 
     public init(from decoder: Decoder) throws {
@@ -79,6 +83,7 @@ public struct Account: Identifiable, Codable, Equatable, Hashable {
         } else {
             groupId = nil
         }
+        fingerprint = try? c.decodeIfPresent(AccountFingerprint.self, forKey: .fingerprint)
         logged = false
     }
 

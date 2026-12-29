@@ -21,7 +21,8 @@ public enum AccountBackup {
                 proxy: includeCredentials ? src.proxy : stripProxyCredentials(src.proxy),
                 tags: src.tags,
                 homeURL: src.homeURL,
-                groupId: src.groupId
+                groupId: src.groupId,
+                fingerprint: src.fingerprint
             )
         }
         return AccountJsonCodec.toJson(copies)

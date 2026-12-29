@@ -101,18 +101,28 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         super.init()
     }
 
+    private func acceptLanguage(for account: Account?) -> String {
+        if let fp = account?.fingerprint, fp.enabled {
+            return fp.resolvedAcceptLanguage
+        }
+        return LocaleHelper.acceptLanguageHeader(pref: appState?.store.languagePref)
+    }
+
     public func webView(for account: Account, initialURL: String? = nil) -> WKWebView {
         let rawProxy = account.proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fpSig = account.fingerprint?.runtimeSignature ?? "fp_off"
         let proxySig: String
         if ProxyNodeParser.isTunnelProxy(rawProxy) {
-            proxySig = "\(rawProxy)|\(EmbeddedProxyRuntime.shared.signatureToken(for: account.id))"
+            proxySig = "\(rawProxy)|\(EmbeddedProxyRuntime.shared.signatureToken(for: account.id))|\(fpSig)"
         } else {
-            proxySig = rawProxy
+            proxySig = "\(rawProxy)|\(fpSig)"
         }
         if let existing = registry.get(account.id), existing.proxySignature == proxySig {
             existing.homeURL = account.homeURL
             if let initialURL, let u = URL(string: initialURL), existing.webView.url?.absoluteString != initialURL {
-                existing.webView.load(URLRequest(url: u))
+                var req = URLRequest(url: u)
+                req.setValue(acceptLanguage(for: account), forHTTPHeaderField: "Accept-Language")
+                existing.webView.load(req)
             }
             return existing.webView
         }
@@ -148,6 +158,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         ucc.removeScriptMessageHandler(forName: "MusePool")
         ucc.removeScriptMessageHandler(forName: "MuseFuelNative")
         ucc.removeScriptMessageHandler(forName: "MuseNotify")
+        ucc.removeScriptMessageHandler(forName: "MuseTranslate")
         entry.webView.stopLoading()
         entry.webView.navigationDelegate = nil
         entry.webView.uiDelegate = nil
@@ -182,7 +193,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
               let url = URL(string: urlString) else { return }
         let wv = webView(for: account)
         var req = URLRequest(url: url)
-        req.setValue(LocaleHelper.acceptLanguageHeader(pref: appState?.store.languagePref), forHTTPHeaderField: "Accept-Language")
+        req.setValue(acceptLanguage(for: account), forHTTPHeaderField: "Accept-Language")
         wv.load(req)
     }
 
@@ -207,7 +218,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             wv.go(to: target)
         } else if let url = URL(string: homeURL) {
             var req = URLRequest(url: url)
-            req.setValue(LocaleHelper.acceptLanguageHeader(pref: appState?.store.languagePref), forHTTPHeaderField: "Accept-Language")
+            req.setValue(acceptLanguage(for: appState?.store.findById(accountId)), forHTTPHeaderField: "Accept-Language")
             wv.load(req)
         }
     }
@@ -577,20 +588,29 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
 
+        let fp = (account.fingerprint?.enabled == true) ? account.fingerprint : nil
+        let shouldBlockWebRTC = fp != nil ? fp!.blockWebRTC : (appState?.blockWebRTC ?? true)
         let ucc = WKUserContentController()
-        if appState?.blockWebRTC ?? true {
+        if shouldBlockWebRTC {
             ucc.addUserScript(WKUserScript(
                 source: WebViewBridgeShims.webRTCBlockScript(),
                 injectionTime: .atDocumentStart,
                 forMainFrameOnly: false
             ))
         }
-        let lang = LocaleHelper.navigatorLanguage(pref: appState?.store.languagePref)
+        let lang = fp?.languageList.first ?? LocaleHelper.navigatorLanguage(pref: appState?.store.languagePref)
         ucc.addUserScript(WKUserScript(
             source: WebViewBridgeShims.accountBridgeShimScript(navigatorLanguage: lang),
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
+        if let fp {
+            ucc.addUserScript(WKUserScript(
+                source: WebViewBridgeShims.fingerprintSpoofScript(for: fp),
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: false
+            ))
+        }
         let earlySpy = MergedPoolBridgeHelper.buildEarlyNetworkSpyScript()
         if !earlySpy.isEmpty {
             ucc.addUserScript(WKUserScript(source: earlySpy, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -608,8 +628,8 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         wv.isOpaque = true
         wv.backgroundColor = appState?.effectiveIsDark == true ? UIColor(red: 0.07, green: 0.075, blue: 0.086, alpha: 1) : UIColor(red: 0.988, green: 0.988, blue: 0.988, alpha: 1)
         wv.allowsBackForwardNavigationGestures = true
-        // Clean desktop-friendly Safari UA avoiding forced app-store redirects.
-        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        // Clean desktop-friendly Safari UA avoiding forced app-store redirects; overridden when fingerprint spoofing is enabled.
+        wv.customUserAgent = fp?.resolvedUserAgent ?? AccountFingerprint.defaultSafariUA
         wv.navigationDelegate = self
         wv.uiDelegate = self
         wv.tag = Int(account.id)
@@ -714,7 +734,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
 
         if let u = URL(string: initialURL) {
             var req = URLRequest(url: u)
-            req.setValue(LocaleHelper.acceptLanguageHeader(pref: appState?.store.languagePref), forHTTPHeaderField: "Accept-Language")
+            req.setValue(acceptLanguage(for: account), forHTTPHeaderField: "Accept-Language")
             wv.load(req)
         }
         return entry

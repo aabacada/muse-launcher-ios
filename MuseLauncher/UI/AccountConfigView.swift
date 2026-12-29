@@ -14,6 +14,7 @@ public struct AccountConfigView: View {
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var showSVGPicker = false
     @State private var showSubPicker = false
+    @State private var showFingerprintSheet = false
 
     @State private var isProbing = false
     @State private var isTesting = false
@@ -241,6 +242,25 @@ public struct AccountConfigView: View {
                     }
                 }
 
+                Section(header: Text(zh ? "浏览器指纹伪装" : "Browser Fingerprint")) {
+                    let fp = draft.fingerprint ?? .disabled
+                    let risk = fp.evaluateRisk()
+                    Button {
+                        showFingerprintSheet = true
+                    } label: {
+                        HStack {
+                            Label(zh ? "指纹与区域伪装" : "Fingerprint & Region", systemImage: "shield.lefthalf.filled")
+                                .foregroundColor(state.palette.textPrimary)
+                            Spacer()
+                            Text(fp.enabled
+                                 ? "\(fp.shortBadgeText(zh: zh)) · \(risk.totalScore)/100"
+                                 : (zh ? "未开启（跟随设备）" : "Off (Real Device)"))
+                                .font(.caption.weight(.medium))
+                                .foregroundColor(fp.enabled ? state.palette.blue : .secondary)
+                        }
+                    }
+                }
+
                 Section(header: Text(zh ? "快捷启动（iOS 替代桌面快捷方式）" : "Quick Launch Shortcut")) {
                     let token = state.store.ensureShortcutToken(for: draft.id)
                     let schemeURL = "muselauncher://open?account=\(draft.id)&token=\(token)&fullscreen=1"
@@ -301,6 +321,17 @@ public struct AccountConfigView: View {
                     } else {
                         testResult = nil
                         lastTestedProxy = nil
+                    }
+                }
+                .environmentObject(state)
+                .appleSheetChrome(palette: state.palette)
+            }
+            .sheet(isPresented: $showFingerprintSheet) {
+                FingerprintConfigView(account: draft, initial: draft.fingerprint) { updatedFP, openCheck in
+                    draft.fingerprint = updatedFP
+                    if openCheck {
+                        state.saveAccountFingerprint(accountId: draft.id, fingerprint: updatedFP, openCheckPage: true)
+                        dismiss()
                     }
                 }
                 .environmentObject(state)
