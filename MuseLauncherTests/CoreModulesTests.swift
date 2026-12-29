@@ -835,7 +835,7 @@ final class CoreModulesTests: XCTestCase {
 
         // JS spoof script generation
         let js = WebViewBridgeShims.fingerprintSpoofScript(for: us)
-        XCTAssertTrue(js.contains("America/Los_Angeles"))
+        XCTAssertTrue(js.contains("America/Los_Angeles") || js.contains("America\\/Los_Angeles"))
         XCTAssertTrue(js.contains("getTimezoneOffset"))
         XCTAssertTrue(js.contains("Intl.DateTimeFormat"))
 
