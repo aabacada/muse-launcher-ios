@@ -11,6 +11,7 @@ public struct MainContainerView: View {
     @GestureState private var fabDrag: CGSize = .zero
     @State private var addressInput: String = ""
     @FocusState private var addressFieldFocused: Bool
+    @State private var shareDownloadURL: URL?
 
     public init() {}
 
@@ -35,7 +36,7 @@ public struct MainContainerView: View {
                     }
 
                     if let pool = state.activeMergedPool, !state.isBlankStartScreen {
-                        mergedPoolTopBar(pool: pool, palette: p)
+                        mergedPoolTopBar(pool: pool, extendsIntoTopSafeArea: !state.showAddressBar, palette: p)
                     }
 
                     ZStack {
@@ -140,7 +141,7 @@ public struct MainContainerView: View {
             }
             .background(p.chatBg)
 
-            // Slide-out drawer overlay
+            // Slide-out drawer overlay (full-bleed top-to-bottom seamless across all styles)
             if state.isDrawerOpen {
                 p.scrim
                     .ignoresSafeArea()
@@ -151,20 +152,13 @@ public struct MainContainerView: View {
                     }
                 AccountDrawerView()
                     .frame(width: min(UIScreen.main.bounds.width * 0.82, 320))
-                    .clipShape(RoundedRectangle(cornerRadius: p.drawerCornerRadius, style: .continuous))
-                    .overlay {
-                        if p.drawerInset > 0 {
-                            AppleSpecularBorder(cornerRadius: p.drawerCornerRadius, palette: p)
-                        } else {
-                            HStack {
-                                Spacer()
-                                Rectangle().fill(p.line).frame(width: 0.5)
-                            }
-                        }
+                    .overlay(alignment: .trailing) {
+                        Rectangle()
+                            .fill(p.line)
+                            .frame(width: 0.5)
+                            .ignoresSafeArea(edges: [.top, .bottom])
                     }
-                    .shadow(color: Color.black.opacity(p.drawerInset > 0 ? p.shadowOpacity : 0), radius: 18, x: 4, y: 8)
-                    .padding(.leading, p.drawerInset)
-                    .padding(.vertical, p.drawerInset)
+                    .shadow(color: Color.black.opacity(p.usesGlassChrome ? p.shadowOpacity : 0.12), radius: 14, x: 4, y: 0)
                     .transition(.move(edge: .leading))
             }
 
@@ -248,6 +242,14 @@ public struct MainContainerView: View {
             PluginsView()
                 .environmentObject(state)
                 .appleSheetChrome(palette: p)
+        }
+        .sheet(isPresented: Binding(
+            get: { shareDownloadURL != nil },
+            set: { if !$0 { shareDownloadURL = nil } }
+        )) {
+            if let fileURL = shareDownloadURL {
+                ActivityShareSheet(items: [fileURL])
+            }
         }
         .fullScreenCover(item: $state.activePlugin) { plugin in
             PluginHostView(plugin: plugin).environmentObject(state)
@@ -543,13 +545,16 @@ public struct MainContainerView: View {
         }
         .padding(.vertical, 8)
         .frame(width: 52)
-        .background(AppleChromeBackground(palette: p, surface: .rail))
+        .background(AppleChromeBackground(palette: p, surface: .rail, ignoresSafeAreaEdges: [.top, .bottom]))
         .overlay(alignment: .trailing) {
-            Rectangle().fill(p.line).frame(width: 0.5)
+            Rectangle()
+                .fill(p.line)
+                .frame(width: 0.5)
+                .ignoresSafeArea(edges: [.top, .bottom])
         }
     }
 
-    private func mergedPoolTopBar(pool: MergedPoolStore.MergedAccountPool, palette p: ThemePalette) -> some View {
+    private func mergedPoolTopBar(pool: MergedPoolStore.MergedAccountPool, extendsIntoTopSafeArea: Bool, palette p: ThemePalette) -> some View {
         HStack(spacing: 8) {
             Button {
                 state.isDrawerOpen = true
@@ -607,7 +612,7 @@ public struct MainContainerView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 36)
-        .background(AppleChromeBackground(palette: p, surface: .bar))
+        .background(AppleChromeBackground(palette: p, surface: .bar, ignoresSafeAreaEdges: extendsIntoTopSafeArea ? .top : []))
         .overlay(alignment: .bottom) {
             Rectangle().fill(p.line).frame(height: 0.5)
         }
@@ -723,8 +728,8 @@ public struct MainContainerView: View {
                     } else {
                         Label(
                             zh
-                                ? (state.pageTranslateBilingual ? "翻译当前页（双语对照）" : "翻译当前页（微软翻译）")
-                                : (state.pageTranslateBilingual ? "Translate Page (Bilingual)" : "Translate Page (Microsoft)"),
+                                ? (state.pageTranslateBilingual ? "翻译当前页（双语对照）" : "翻译当前页")
+                                : (state.pageTranslateBilingual ? "Translate Page (Bilingual)" : "Translate Page"),
                             systemImage: "character.bubble"
                         )
                     }
@@ -785,7 +790,7 @@ public struct MainContainerView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 42)
-        .background(AppleChromeBackground(palette: p, surface: .bar))
+        .background(AppleChromeBackground(palette: p, surface: .bar, ignoresSafeAreaEdges: .top))
         .overlay(alignment: .bottom) {
             Rectangle().fill(p.line).frame(height: 0.5)
         }
@@ -956,10 +961,11 @@ public struct MainContainerView: View {
     }
 
     private func downloadBanner(dl: MediaDownloadManager.ActiveDownload, palette p: ThemePalette) -> some View {
-        HStack(spacing: 10) {
+        let zh = Strings.isZh(state.languagePref)
+        return HStack(spacing: 10) {
             Image(systemName: dl.errorMessage != nil ? "exclamationmark.triangle.fill" : (dl.isFinished ? "checkmark.circle.fill" : "arrow.down.circle.fill"))
                 .foregroundColor(dl.errorMessage != nil ? .red : (dl.isFinished ? p.green : p.blue))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(dl.fileName)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(p.textPrimary)
@@ -974,19 +980,54 @@ public struct MainContainerView: View {
                         .foregroundColor(p.textMuted)
                 } else if dl.totalBytes > 0 {
                     ProgressView(value: dl.progress).tint(p.blue)
+                    Text("\(MediaDownloadManager.formatByteCount(dl.downloadedBytes)) / \(MediaDownloadManager.formatByteCount(dl.totalBytes)) (\(Int(dl.progress * 100))%)")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(p.textMuted)
+                        .lineLimit(1)
+                } else if dl.downloadedBytes > 0 {
+                    Text(zh
+                         ? "正在下载… \(MediaDownloadManager.formatByteCount(dl.downloadedBytes))"
+                         : "Downloading… \(MediaDownloadManager.formatByteCount(dl.downloadedBytes))")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(p.textMuted)
                 } else {
                     Text(Strings.t("正在下载…", "Downloading…", langPref: state.languagePref))
                         .font(.system(size: 11))
                         .foregroundColor(p.textMuted)
                 }
             }
-            Spacer()
+            Spacer(minLength: 4)
             if !dl.isFinished {
                 Button(Strings.t("取消", "Cancel", langPref: state.languagePref)) {
                     state.downloadManager.cancel(token: dl.id)
                 }
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(p.blue)
+            } else {
+                if let fileURL = dl.savedFileURL, dl.errorMessage == nil {
+                    Button {
+                        state.downloadManager.cancelAutoDismiss()
+                        shareDownloadURL = fileURL
+                    } label: {
+                        Text(zh ? "分享 / 打开" : "Share / Open")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(p.accentText)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(p.blue))
+                    }
+                    .buttonStyle(ApplePressButtonStyle())
+                }
+                Button {
+                    state.downloadManager.dismissBanner()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(p.iconGray)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(zh ? "关闭下载提示" : "Dismiss")
             }
         }
         .padding(.horizontal, 12)

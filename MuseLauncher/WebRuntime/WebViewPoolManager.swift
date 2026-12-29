@@ -54,6 +54,32 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         }
     }
 
+    private final class ActiveWKDownload {
+        let token: String
+        let download: WKDownload
+        var tempURL: URL?
+        var fileName: String
+        var mimeType: String
+        var totalBytes: Int64
+        var completedObs: NSKeyValueObservation?
+        var totalObs: NSKeyValueObservation?
+
+        init(token: String, download: WKDownload, fileName: String = "download", mimeType: String = "application/octet-stream", totalBytes: Int64 = 0) {
+            self.token = token
+            self.download = download
+            self.fileName = fileName
+            self.mimeType = mimeType
+            self.totalBytes = totalBytes
+        }
+
+        func invalidateObservers() {
+            completedObs?.invalidate()
+            completedObs = nil
+            totalObs?.invalidate()
+            totalObs = nil
+        }
+    }
+
     private let registry: LruAccountRegistry<Entry>
     private var progressObservations: [Int64: NSKeyValueObservation] = [:]
     private var urlObservations: [Int64: NSKeyValueObservation] = [:]
@@ -61,6 +87,8 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
     private var canGoBackObservations: [Int64: NSKeyValueObservation] = [:]
     private var canGoForwardObservations: [Int64: NSKeyValueObservation] = [:]
     private var activeMediaStreams: [String: (token: String, accountId: Int64, tempURL: URL, handle: FileHandle?, kind: String, name: String)] = [:]
+    private var activeWKDownloads: [ObjectIdentifier: ActiveWKDownload] = [:]
+    private var wkDownloadByToken: [String: ObjectIdentifier] = [:]
     private var collectedHandoffFiles: [String: [URL]] = [:]
     private var pendingRevealCallbacks: [String: () -> Void] = [:]
     private var backgroundEvictTask: DispatchWorkItem?
@@ -221,9 +249,56 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
     }
 
     public func cancelDownloadToken(_ token: String) {
+        if let oid = wkDownloadByToken.removeValue(forKey: token),
+           let active = activeWKDownloads.removeValue(forKey: oid) {
+            active.invalidateObservers()
+            let tempToClean = active.tempURL
+            active.download.cancel { _ in
+                if let tempToClean {
+                    try? FileManager.default.removeItem(at: tempToClean)
+                }
+            }
+            return
+        }
         let js = "window.__museCancelledDownloads&&window.__museCancelledDownloads.add(\(ScriptResources.jsonQuote(token)));"
         for entry in registry.snapshot().values {
             entry.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func registerWKDownload(_ download: WKDownload) -> ActiveWKDownload {
+        let oid = ObjectIdentifier(download)
+        if let existing = activeWKDownloads[oid] {
+            download.delegate = self
+            return existing
+        }
+        let token = "wk_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(10).lowercased()
+        let guessedName = download.originalRequest?.url?.lastPathComponent ?? "download"
+        let active = ActiveWKDownload(token: token, download: download, fileName: guessedName.isEmpty ? "download" : guessedName)
+        activeWKDownloads[oid] = active
+        wkDownloadByToken[token] = oid
+        download.delegate = self
+        attachProgressObservers(for: active)
+        return active
+    }
+
+    private func attachProgressObservers(for active: ActiveWKDownload) {
+        active.invalidateObservers()
+        let token = active.token
+        let progress = active.download.progress
+        active.completedObs = progress.observe(\.completedUnitCount, options: [.new]) { [weak self] prog, _ in
+            let done = prog.completedUnitCount
+            let total = prog.totalUnitCount
+            DispatchQueue.main.async {
+                self?.appState?.downloadManager.updateNativeDownloadProgress(token: token, downloadedBytes: done, totalBytes: total)
+            }
+        }
+        active.totalObs = progress.observe(\.totalUnitCount, options: [.new]) { [weak self] prog, _ in
+            let done = prog.completedUnitCount
+            let total = prog.totalUnitCount
+            DispatchQueue.main.async {
+                self?.appState?.downloadManager.updateNativeDownloadProgress(token: token, downloadedBytes: done, totalBytes: total)
+            }
         }
     }
 
@@ -851,7 +926,7 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
             return
         }
         if MuseUrlHelper.isWebViewInternalScheme(url.scheme) {
-            if navigationAction.shouldPerformDownload {
+            if MediaDownloadManager.shouldDownloadNavigationAction(shouldPerformDownload: navigationAction.shouldPerformDownload, url: url) {
                 decisionHandler(.download)
             } else {
                 decisionHandler(.allow)
@@ -865,19 +940,26 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
     }
 
     public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-        if navigationResponse.canShowMIMEType {
-            decisionHandler(.allow)
-        } else {
+        let httpResp = navigationResponse.response as? HTTPURLResponse
+        let contentDisposition = httpResp?.value(forHTTPHeaderField: "Content-Disposition")
+        if MediaDownloadManager.shouldDownloadNavigationResponse(
+            canShowMIMEType: navigationResponse.canShowMIMEType,
+            contentDisposition: contentDisposition,
+            mimeType: navigationResponse.response.mimeType,
+            url: navigationResponse.response.url
+        ) {
             decisionHandler(.download)
+        } else {
+            decisionHandler(.allow)
         }
     }
 
     public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = self
+        _ = registerWKDownload(download)
     }
 
     public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        download.delegate = self
+        _ = registerWKDownload(download)
     }
 
     public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -885,6 +967,10 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
             if MuseUrlHelper.shouldPromptExternalAppLaunch(url) {
                 DispatchQueue.main.async { [weak self] in
                     self?.appState?.requestExternalAppJump(url)
+                }
+            } else if MediaDownloadManager.shouldDownloadNavigationAction(shouldPerformDownload: navigationAction.shouldPerformDownload, url: url) {
+                webView.startDownload(using: navigationAction.request) { [weak self] download in
+                    _ = self?.registerWKDownload(download)
                 }
             } else {
                 webView.load(URLRequest(url: url))
@@ -909,20 +995,31 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
         }
         let lower = url.pathExtension.lowercased()
         let isMedia = ["png","jpg","jpeg","webp","gif","mp4","mov"].contains(lower)
-        guard isMedia else {
+        let isDownloadableFile = MediaDownloadManager.isDownloadableLinkURL(url)
+        guard isMedia || isDownloadableFile else {
             completionHandler(nil)
             return
         }
         let accId = Int64(webView.tag)
         let proxy = appState?.store.findById(accId)?.proxy
+        let langPref = self.appState?.store.languagePref ?? "system"
         let config = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-            let save = UIAction(title: Strings.t("保存媒体", "Save Media", langPref: self.appState?.store.languagePref ?? "system"), image: UIImage(systemName: "square.and.arrow.down")) { _ in
-                self.appState?.downloadManager.downloadDirectURL(url, proxy: proxy, accountId: accId, customFolderBookmarkBase64: nil)
+            let primaryAction: UIAction
+            if isMedia {
+                primaryAction = UIAction(title: Strings.t("保存媒体", "Save Media", langPref: langPref), image: UIImage(systemName: "square.and.arrow.down")) { _ in
+                    self.appState?.downloadManager.downloadDirectURL(url, proxy: proxy, accountId: accId, customFolderBookmarkBase64: nil)
+                }
+            } else {
+                primaryAction = UIAction(title: Strings.t("下载文件", "Download File", langPref: langPref), image: UIImage(systemName: "arrow.down.circle")) { [weak self, weak webView] _ in
+                    webView?.startDownload(using: URLRequest(url: url)) { download in
+                        _ = self?.registerWKDownload(download)
+                    }
+                }
             }
-            let copy = UIAction(title: Strings.t("复制链接", "Copy Link", langPref: self.appState?.store.languagePref ?? "system"), image: UIImage(systemName: "doc.on.doc")) { _ in
+            let copy = UIAction(title: Strings.t("复制链接", "Copy Link", langPref: langPref), image: UIImage(systemName: "doc.on.doc")) { _ in
                 UIPasteboard.general.string = url.absoluteString
             }
-            return UIMenu(title: "", children: [save, copy])
+            return UIMenu(title: "", children: [primaryAction, copy])
         }
         completionHandler(config)
     }
@@ -930,15 +1027,53 @@ extension WebViewPoolManager: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
     // MARK: - WKDownloadDelegate
 
     public func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("wkdl_\(UUID().uuidString.prefix(8))_\(suggestedFilename)")
+        let active = registerWKDownload(download)
+        let mime = response.mimeType ?? MergedPoolBridgeHelper.guessMime(fromName: suggestedFilename)
+        let resolvedName = MediaDownloadManager.resolveFileName(suggested: suggestedFilename, mimeType: mime)
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("wkdl_\(active.token)_\(resolvedName)")
+        try? FileManager.default.removeItem(at: tempURL)
+
+        active.tempURL = tempURL
+        active.fileName = resolvedName
+        active.mimeType = mime
+        active.totalBytes = max(0, response.expectedContentLength)
+
+        appState?.downloadManager.beginNativeDownload(token: active.token, fileName: resolvedName, totalBytes: active.totalBytes)
         completionHandler(tempURL)
     }
 
     public func downloadDidFinish(_ download: WKDownload) {
-        if let url = download.originalRequest?.url {
-            let proxy = appState?.currentAccount?.proxy
-            let accId = appState?.currentAccount?.id
-            appState?.downloadManager.downloadDirectURL(url, proxy: proxy, accountId: accId, customFolderBookmarkBase64: appState?.store.downloadFolderBookmarkBase64)
+        let oid = ObjectIdentifier(download)
+        guard let active = activeWKDownloads.removeValue(forKey: oid) else { return }
+        wkDownloadByToken.removeValue(forKey: active.token)
+        active.invalidateObservers()
+
+        guard let tempURL = active.tempURL else { return }
+        appState?.downloadManager.completeNativeDownload(
+            token: active.token,
+            tempURL: tempURL,
+            fileName: active.fileName,
+            mimeType: active.mimeType,
+            customFolderBookmarkBase64: appState?.store.downloadFolderBookmarkBase64
+        )
+    }
+
+    public func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        let oid = ObjectIdentifier(download)
+        guard let active = activeWKDownloads.removeValue(forKey: oid) else { return }
+        wkDownloadByToken.removeValue(forKey: active.token)
+        active.invalidateObservers()
+        if let tempURL = active.tempURL {
+            try? FileManager.default.removeItem(at: tempURL)
         }
+        let nsErr = error as NSError
+        if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+            return
+        }
+        appState?.downloadManager.failNativeDownload(
+            token: active.token,
+            fileName: active.fileName,
+            message: error.localizedDescription
+        )
     }
 }

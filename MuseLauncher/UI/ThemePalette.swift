@@ -54,7 +54,7 @@ public enum AppUIStyle: String, CaseIterable, Identifiable, Equatable, Hashable,
         case .classicDefault:
             return zh ? "保留原版经典视觉与紧凑边距，与浅色/深色主题自动联动。" : "Original visual layout and compact spacing with light and dark theme support."
         case .liquidGlass:
-            return zh ? "高通透功能层玻璃与 0.5pt 镜面高光边缘，抽屉微内嵌浮起，系统蓝强调。" : "Translucent functional-layer glass with 0.5pt specular edge and floating inset drawer."
+            return zh ? "高通透功能层玻璃与 0.5pt 镜面高光细节，全高磨砂抽屉，系统蓝强调。" : "Translucent functional-layer glass with 0.5pt specular accents and full-height frosted drawer."
         case .higClassic:
             return zh ? "对齐 iOS 设置/备忘录体系，纯色差分组卡片、零多余描边与高对比磨砂栏。" : "Faithful to iOS Settings with borderless tonal grouped cards and regular material bars."
         case .cupertinoPro:
@@ -282,8 +282,8 @@ public struct ThemePalette {
         controlRadius: 12,
         cardRadius: 18,
         sheetRadius: 28,
-        drawerInset: 10,
-        drawerCornerRadius: 24,
+        drawerInset: 0,
+        drawerCornerRadius: 0,
         cardStrokeWidth: 0.5,
         rowVerticalPadding: 9,
         usesGlassChrome: true,
@@ -333,8 +333,8 @@ public struct ThemePalette {
         controlRadius: 12,
         cardRadius: 18,
         sheetRadius: 28,
-        drawerInset: 10,
-        drawerCornerRadius: 24,
+        drawerInset: 0,
+        drawerCornerRadius: 0,
         cardStrokeWidth: 0.5,
         rowVerticalPadding: 9,
         usesGlassChrome: true,
@@ -594,8 +594,8 @@ public struct ThemePalette {
         controlRadius: 12,
         cardRadius: 20,
         sheetRadius: 28,
-        drawerInset: 8,
-        drawerCornerRadius: 22,
+        drawerInset: 0,
+        drawerCornerRadius: 0,
         cardStrokeWidth: 0.5,
         rowVerticalPadding: 11,
         usesGlassChrome: true,
@@ -645,8 +645,8 @@ public struct ThemePalette {
         controlRadius: 12,
         cardRadius: 20,
         sheetRadius: 28,
-        drawerInset: 8,
-        drawerCornerRadius: 22,
+        drawerInset: 0,
+        drawerCornerRadius: 0,
         cardStrokeWidth: 0.5,
         rowVerticalPadding: 11,
         usesGlassChrome: true,
@@ -673,10 +673,12 @@ public struct AppleChromeBackground: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     public let palette: ThemePalette
     public let surface: AppleChromeSurface
+    public let ignoresSafeAreaEdges: Edge.Set
 
-    public init(palette: ThemePalette, surface: AppleChromeSurface) {
+    public init(palette: ThemePalette, surface: AppleChromeSurface, ignoresSafeAreaEdges: Edge.Set = []) {
         self.palette = palette
         self.surface = surface
+        self.ignoresSafeAreaEdges = ignoresSafeAreaEdges
     }
 
     private var baseColor: Color {
@@ -689,14 +691,17 @@ public struct AppleChromeBackground: View {
     }
 
     public var body: some View {
-        if !palette.usesGlassChrome || reduceTransparency {
-            baseColor
-        } else {
-            ZStack {
-                materialLayer
-                baseColor.opacity(palette.glassTintOpacity)
+        Group {
+            if !palette.usesGlassChrome || reduceTransparency {
+                baseColor
+            } else {
+                ZStack {
+                    materialLayer
+                    baseColor.opacity(palette.glassTintOpacity)
+                }
             }
         }
+        .ignoresSafeArea(edges: ignoresSafeAreaEdges)
     }
 
     @ViewBuilder

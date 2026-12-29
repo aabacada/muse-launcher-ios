@@ -356,9 +356,9 @@ public struct AccountDrawerView: View {
                 }
             }
             .padding(.vertical, 8)
-            .background(AppleChromeBackground(palette: p, surface: .rail))
+            .background(AppleChromeBackground(palette: p, surface: .rail, ignoresSafeAreaEdges: .bottom))
         }
-        .background(AppleChromeBackground(palette: p, surface: .drawer))
+        .background(AppleChromeBackground(palette: p, surface: .drawer, ignoresSafeAreaEdges: [.top, .bottom]))
         .confirmationDialog(
             zh ? "删除账号「\(deleteTarget?.name ?? "")」？" : "Delete \"\(deleteTarget?.name ?? "")\"?",
             isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),

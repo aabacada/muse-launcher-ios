@@ -622,14 +622,16 @@ final class CoreModulesTests: XCTestCase {
             XCTAssertEqual(style.summary(zh: true).isEmpty, false)
         }
 
-        // Verify distinct visual traits of the default & 4 Apple styles
+        // Verify distinct visual traits of the default & 4 Apple styles (all full-bleed drawerInset == 0)
         XCTAssertFalse(ThemePalette.palette(for: .classicDefault, isDark: false).usesGlassChrome)
         XCTAssertTrue(ThemePalette.palette(for: .liquidGlass, isDark: false).usesGlassChrome)
-        XCTAssertGreaterThan(ThemePalette.palette(for: .liquidGlass, isDark: false).drawerInset, 0)
+        XCTAssertEqual(ThemePalette.palette(for: .liquidGlass, isDark: false).drawerInset, 0)
+        XCTAssertGreaterThan(ThemePalette.palette(for: .liquidGlass, isDark: false).specularTopOpacity, 0)
         XCTAssertEqual(ThemePalette.palette(for: .higClassic, isDark: false).cardStrokeWidth, 0)
         XCTAssertTrue(ThemePalette.palette(for: .cupertinoPro, isDark: false).usesMonospacedMeta)
         XCTAssertTrue(ThemePalette.palette(for: .applePaper, isDark: true).usesEditorialStartHeader)
-        XCTAssertGreaterThan(ThemePalette.palette(for: .applePaper, isDark: false).drawerInset, 0)
+        XCTAssertEqual(ThemePalette.palette(for: .applePaper, isDark: false).drawerInset, 0)
+        XCTAssertEqual(ThemePalette.palette(for: .applePaper, isDark: false).cardRadius, 20)
     }
 
     func testScopedAccountGroupingFilteringAndReordering() {
@@ -685,5 +687,51 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertEqual(reloaded.groups.map(\.id), [gSocial.id, gAI.id])
         XCTAssertEqual(reloaded.accounts(inGroupId: gAI.id).map(\.id), [a2.id, a1.id, a3.id])
         XCTAssertEqual(reloaded.accounts(inGroupId: gSocial.id).map(\.id), [s1.id, u2.id])
+    }
+
+    func testCalVerVersionComparisonAndWebResourceDownloadDetection() {
+        // CalVer vYY.MMDD.R comparisons
+        XCTAssertTrue(AppUpdateHelper.isNewerVersion(remote: "v26.1229.1", current: "1.3.7"))
+        XCTAssertTrue(AppUpdateHelper.isNewerVersion(remote: "v26.1229.2", current: "26.1229.1"))
+        XCTAssertFalse(AppUpdateHelper.isNewerVersion(remote: "v26.1229.1", current: "26.1229.1"))
+        XCTAssertFalse(AppUpdateHelper.isNewerVersion(remote: "v1.3.7", current: "26.1229.1"))
+
+        // Navigation action download triggers (GitHub Releases & archive hosts)
+        let releaseIPA = URL(string: "https://github.com/aabacada/muse-launcher-ios/releases/download/v26.1229.1/MuseLauncher-v26.1229.1-unsigned.ipa")!
+        let latestZip = URL(string: "https://github.com/owner/repo/releases/latest/download/tool.zip")!
+        let codeload = URL(string: "https://codeload.github.com/owner/repo/zip/refs/heads/main")!
+        let githubBlobZip = URL(string: "https://github.com/owner/repo/blob/main/archive.zip")!
+        let releasesPage = URL(string: "https://github.com/aabacada/muse-launcher-ios/releases")!
+
+        XCTAssertTrue(MediaDownloadManager.shouldDownloadNavigationAction(shouldPerformDownload: false, url: releaseIPA))
+        XCTAssertTrue(MediaDownloadManager.shouldDownloadNavigationAction(shouldPerformDownload: false, url: latestZip))
+        XCTAssertTrue(MediaDownloadManager.shouldDownloadNavigationAction(shouldPerformDownload: false, url: codeload))
+        XCTAssertTrue(MediaDownloadManager.shouldDownloadNavigationAction(shouldPerformDownload: true, url: releasesPage))
+        XCTAssertFalse(MediaDownloadManager.shouldDownloadNavigationAction(shouldPerformDownload: false, url: githubBlobZip))
+        XCTAssertFalse(MediaDownloadManager.shouldDownloadNavigationAction(shouldPerformDownload: false, url: releasesPage))
+
+        // Navigation response download triggers (Content-Disposition attachment, binary MIME, !canShowMIMEType)
+        XCTAssertTrue(MediaDownloadManager.shouldDownloadNavigationResponse(canShowMIMEType: false, contentDisposition: nil, mimeType: "application/octet-stream", url: nil))
+        XCTAssertTrue(MediaDownloadManager.shouldDownloadNavigationResponse(canShowMIMEType: true, contentDisposition: "attachment; filename=\"app.sha256\"", mimeType: "text/plain", url: nil))
+        XCTAssertTrue(MediaDownloadManager.shouldDownloadNavigationResponse(canShowMIMEType: true, contentDisposition: nil, mimeType: "application/zip", url: nil))
+        XCTAssertFalse(MediaDownloadManager.shouldDownloadNavigationResponse(canShowMIMEType: true, contentDisposition: "inline", mimeType: "text/html", url: releasesPage))
+
+        // Long-press downloadable link detection avoids GitHub HTML blob pages
+        XCTAssertTrue(MediaDownloadManager.isDownloadableLinkURL(releaseIPA))
+        XCTAssertFalse(MediaDownloadManager.isDownloadableLinkURL(githubBlobZip))
+
+        // Filename resolution preserves release asset extensions
+        XCTAssertEqual(
+            MediaDownloadManager.resolveFileName(suggested: "MuseLauncher-v26.1229.1-unsigned.ipa", mimeType: "application/octet-stream"),
+            "MuseLauncher-v26.1229.1-unsigned.ipa"
+        )
+        XCTAssertEqual(
+            MediaDownloadManager.resolveFileName(suggested: "release.tar.gz?token=123", mimeType: "application/gzip"),
+            "release.tar.gz"
+        )
+        XCTAssertEqual(
+            MediaDownloadManager.resolveFileName(suggested: "bundle", mimeType: "application/zip"),
+            "bundle.zip"
+        )
     }
 }
