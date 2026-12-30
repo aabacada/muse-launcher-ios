@@ -331,9 +331,8 @@ public struct AccountFingerprint: Codable, Equatable, Hashable {
         return .us
     }
 
-    private func matchesPreset(_ p: AccountFingerprint) -> Bool {
+    private func matchesPresetCoreSignals(_ p: AccountFingerprint) -> Bool {
         timezone == p.timezone
-            && languages.trimmingCharacters(in: .whitespacesAndNewlines) == p.languages
             && isolateChineseFonts == p.isolateChineseFonts
             && isolateVendorFonts == p.isolateVendorFonts
             && blockWebRTC == p.blockWebRTC
@@ -346,6 +345,15 @@ public struct AccountFingerprint: Codable, Equatable, Hashable {
             && emojiStyle == p.emojiStyle
     }
 
+    private func matchesPresetAllowingSimplifiedChinese(_ p: AccountFingerprint) -> Bool {
+        guard matchesPresetCoreSignals(p) else { return false }
+        let normLang = languages.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normLang == p.languages.lowercased() {
+            return true
+        }
+        return isUsingSimplifiedChineseLanguage
+    }
+
     public mutating func applyRegionPreset(_ region: FingerprintRegion) {
         self = Self.preset(for: region)
     }
@@ -354,7 +362,7 @@ public struct AccountFingerprint: Codable, Equatable, Hashable {
         enabled = true
         let base = baseRegion
         let expected = Self.preset(for: base)
-        presetKey = matchesPreset(expected) ? base.rawValue : "custom"
+        presetKey = matchesPresetAllowingSimplifiedChinese(expected) ? base.rawValue : "custom"
     }
 
     public mutating func applyRegionDefaultLanguage() {
@@ -363,7 +371,7 @@ public struct AccountFingerprint: Codable, Equatable, Hashable {
         enabled = true
         baseRegionKey = base.rawValue
         languages = expected.languages
-        presetKey = matchesPreset(expected) ? base.rawValue : "custom"
+        presetKey = matchesPresetAllowingSimplifiedChinese(expected) ? base.rawValue : "custom"
     }
 
     public mutating func applySimplifiedChineseLanguage() {
@@ -373,7 +381,7 @@ public struct AccountFingerprint: Codable, Equatable, Hashable {
         baseRegionKey = base.rawValue
         languages = base == .cn ? "zh-CN, zh-Hans-CN, zh" : "zh-CN, zh-Hans-CN, \(baseFirst)"
         let expected = Self.preset(for: base)
-        presetKey = matchesPreset(expected) ? base.rawValue : "custom"
+        presetKey = matchesPresetAllowingSimplifiedChinese(expected) ? base.rawValue : "custom"
     }
 
     public var isUsingRegionDefaultLanguage: Bool {
@@ -382,11 +390,11 @@ public struct AccountFingerprint: Codable, Equatable, Hashable {
     }
 
     public var isUsingSimplifiedChineseLanguage: Bool {
-        let norm = languages.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if baseRegion == .cn {
-            return norm.hasPrefix("zh-cn")
-        }
-        return norm.hasPrefix("zh-cn") || norm.hasPrefix("zh-hans")
+        let first = languages
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .first(where: { !$0.isEmpty }) ?? ""
+        return first == "zh-cn" || first == "zh-hans" || first == "zh-hans-cn"
     }
 
     public static func utcOffsetHours(forTimezone tz: String, fallback: Int) -> Int {
@@ -475,7 +483,11 @@ public struct AccountFingerprint: Codable, Equatable, Hashable {
     public func shortBadgeText(zh: Bool) -> String {
         guard enabled else { return zh ? "未开启" : "Off" }
         if let region = FingerprintRegion(rawValue: presetKey) {
-            return "\(region.flag) \(region.name(zh: zh))"
+            let base = "\(region.flag) \(region.name(zh: zh))"
+            if region != .cn && isUsingSimplifiedChineseLanguage && !isUsingRegionDefaultLanguage {
+                return zh ? "\(base) · 简中" : "\(base) · zh-CN"
+            }
+            return base
         }
         return zh ? "🎛️ 自定义" : "Custom"
     }
@@ -645,7 +657,7 @@ public struct AccountFingerprint: Codable, Equatable, Hashable {
             utcOffsetHours = Self.utcOffsetHours(forTimezone: timezone, fallback: -8)
         }
         let emojiStyle = FingerprintEmojiStyle(rawValue: (dict["emoji_style"] as? String) ?? "") ?? .apple
-        return AccountFingerprint(
+        var fp = AccountFingerprint(
             enabled: enabled,
             presetKey: presetKey,
             baseRegionKey: baseRegionKey,
@@ -662,5 +674,12 @@ public struct AccountFingerprint: Codable, Equatable, Hashable {
             utcOffsetHours: utcOffsetHours,
             emojiStyle: emojiStyle
         )
+        if fp.enabled && fp.presetKey == "custom" {
+            let base = fp.baseRegion
+            if base != .cn && fp.isUsingSimplifiedChineseLanguage && !fp.isUsingRegionDefaultLanguage && fp.matchesPresetCoreSignals(Self.preset(for: base)) {
+                fp.presetKey = base.rawValue
+            }
+        }
+        return fp
     }
 }

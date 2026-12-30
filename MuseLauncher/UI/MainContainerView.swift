@@ -612,6 +612,22 @@ public struct MainContainerView: View {
                 }
 
                 Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        state.showAddressBar.toggle()
+                    }
+                } label: {
+                    Image(systemName: "globe")
+                        .font(.system(size: 15))
+                        .foregroundColor(state.showAddressBar && !state.isBlankStartScreen ? p.blue : p.iconPrimary)
+                        .frame(width: 34, height: 34)
+                        .background(
+                            RoundedRectangle(cornerRadius: min(p.controlRadius, 10), style: .continuous)
+                                .fill(state.showAddressBar && !state.isBlankStartScreen ? p.rowActive : .clear)
+                        )
+                }
+                .buttonStyle(ApplePressButtonStyle())
+
+                Button {
                     state.showDownloadsSheet = true
                 } label: {
                     let dlCount = state.downloadManager.activeDownloads.count
@@ -632,22 +648,6 @@ public struct MainContainerView: View {
                 }
                 .buttonStyle(ApplePressButtonStyle())
                 .accessibilityLabel(Strings.t("下载", "Downloads", langPref: state.languagePref))
-
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        state.showAddressBar.toggle()
-                    }
-                } label: {
-                    Image(systemName: "globe")
-                        .font(.system(size: 15))
-                        .foregroundColor(state.showAddressBar && !state.isBlankStartScreen ? p.blue : p.iconPrimary)
-                        .frame(width: 34, height: 34)
-                        .background(
-                            RoundedRectangle(cornerRadius: min(p.controlRadius, 10), style: .continuous)
-                                .fill(state.showAddressBar && !state.isBlankStartScreen ? p.rowActive : .clear)
-                        )
-                }
-                .buttonStyle(ApplePressButtonStyle())
 
                 Button { state.toggleTheme() } label: {
                     Image(systemName: state.effectiveIsDark ? "sun.max.fill" : "moon.fill")
@@ -861,20 +861,6 @@ public struct MainContainerView: View {
                             systemImage: "character.bubble"
                         )
                     }
-                }
-
-                Button {
-                    state.presentAfterMenuDismiss {
-                        state.showDownloadsSheet = true
-                    }
-                } label: {
-                    let activeCount = state.downloadManager.activeDownloads.count
-                    Label(
-                        activeCount > 0
-                            ? (zh ? "下载（\(activeCount) 进行中）" : "Downloads (\(activeCount) active)")
-                            : (zh ? "下载" : "Downloads"),
-                        systemImage: "arrow.down.circle"
-                    )
                 }
 
                 Button {

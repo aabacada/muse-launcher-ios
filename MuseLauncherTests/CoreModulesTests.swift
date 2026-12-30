@@ -815,17 +815,52 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertEqual(cn.evaluateRisk().tier, .high)
         XCTAssertGreaterThanOrEqual(cn.evaluateRisk().totalScore, 61)
 
-        // 2-button language toggle preserves base region signals & restores presetKey cleanly
+        XCTAssertTrue(AppUpdateHelper.isNewerVersion(remote: "v26.1230.1", current: "26.1229.3"))
+        XCTAssertEqual(cn.shortBadgeText(zh: true), "🇨🇳 中国大陆")
+
+        // 2-button language toggle preserves base region preset & shows badge suffix cleanly
         var customJP = jp
         XCTAssertTrue(customJP.isUsingRegionDefaultLanguage)
         customJP.applySimplifiedChineseLanguage()
         XCTAssertEqual(customJP.timezone, "Asia/Tokyo")
-        XCTAssertEqual(customJP.presetKey, "custom")
+        XCTAssertEqual(customJP.presetKey, "JP")
         XCTAssertTrue(customJP.isUsingSimplifiedChineseLanguage)
         XCTAssertEqual(customJP.languages, "zh-CN, zh-Hans-CN, ja-JP")
+        XCTAssertEqual(customJP.shortBadgeText(zh: true), "🇯🇵 日本 · 简中")
+        XCTAssertEqual(customJP.shortBadgeText(zh: false), "🇯🇵 Japan · zh-CN")
+
+        // Manual zh-CN entry still preserves base region preset
+        customJP.languages = "zh-CN"
+        customJP.markCustomIfNeeded()
+        XCTAssertEqual(customJP.presetKey, "JP")
+
+        // Non-Simplified-Chinese language or timezone edit switches presetKey to custom
+        var nonCnLangJP = customJP
+        nonCnLangJP.languages = "fr-FR, fr"
+        nonCnLangJP.markCustomIfNeeded()
+        XCTAssertEqual(nonCnLangJP.presetKey, "custom")
+
+        var tzChangedJP = customJP
+        tzChangedJP.timezone = "Europe/London"
+        tzChangedJP.markCustomIfNeeded()
+        XCTAssertEqual(tzChangedJP.presetKey, "custom")
+
+        // Restoring region default language keeps JP preset & removes suffix
+        customJP.applyRegionPreset(.jp)
+        customJP.applySimplifiedChineseLanguage()
         customJP.applyRegionDefaultLanguage()
         XCTAssertEqual(customJP.presetKey, "JP")
         XCTAssertEqual(customJP.languages, "ja-JP, ja, en-US")
+        XCTAssertEqual(customJP.shortBadgeText(zh: true), "🇯🇵 日本")
+
+        // Legacy persisted "custom" with baseRegionKey US + zh-CN auto-normalizes back to US
+        var legacyDict = AccountFingerprint.preset(for: .us).toDictionary()
+        legacyDict["preset_key"] = "custom"
+        legacyDict["base_region_key"] = "US"
+        legacyDict["languages"] = "zh-CN, zh-Hans-CN, en-US"
+        let normalized = AccountFingerprint.fromDictionary(legacyDict)
+        XCTAssertEqual(normalized?.presetKey, "US")
+        XCTAssertEqual(normalized?.shortBadgeText(zh: true), "🇺🇸 美国 · 简中")
 
         // Proxy region inference
         XCTAssertEqual(AccountFingerprint.inferRegion(fromProxy: "vless://uuid@example.com:443#🇺🇸US-LA"), .us)

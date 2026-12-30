@@ -34,6 +34,35 @@ public struct GlobalSettingsView: View {
         let zh = Strings.isZh(state.languagePref)
         NavigationStack {
             Form {
+                Section(header: Text(zh ? "代理与订阅" : "Proxy & Subscriptions")) {
+                    Button {
+                        showSubscriptions = true
+                    } label: {
+                        HStack {
+                            Label(zh ? "代理订阅管理与测活筛选" : "Manage Subscriptions", systemImage: "list.bullet.rectangle")
+                            Spacer()
+                            Text("\(state.subscriptionList.count)")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    Button {
+                        Task {
+                            reconnectingProxy = true
+                            await state.reactivateProxyIfNeeded(force: true, reason: "manual")
+                            reconnectingProxy = false
+                        }
+                    } label: {
+                        HStack {
+                            Label(zh ? "重新激活内置代理" : "Reconnect Embedded Proxy", systemImage: "arrow.clockwise.circle")
+                            Spacer()
+                            if reconnectingProxy { ProgressView() }
+                        }
+                    }
+                    .disabled(reconnectingProxy)
+                }
+
                 Section(
                     header: Text(zh ? "启动行为" : "Startup"),
                     footer: Text(zh
@@ -187,7 +216,7 @@ public struct GlobalSettingsView: View {
                     ))
                     .tint(state.palette.green)
 
-                    Toggle(zh ? "选项名保留英文" : "Keep Option Labels in English", isOn: Binding(
+                    Toggle(zh ? "Antigravity 选项名保留英文" : "Keep Antigravity Option Labels in English", isOn: Binding(
                         get: { state.antigravityKeepEnglishLabels },
                         set: { state.setAntigravityKeepEnglishLabels($0) }
                     ))
@@ -195,7 +224,7 @@ public struct GlobalSettingsView: View {
                     .disabled(!state.antigravityHansEnabled)
 
                     HStack {
-                        Text(zh ? "当前词库版本" : "Dictionary Version")
+                        Text(zh ? "当前 Antigravity 词库版本" : "Antigravity Dictionary Version")
                         Spacer()
                         Text("\(hansVersionLabel)\(hansHasCache ? (zh ? " · 在线缓存" : " · cached") : (zh ? " · 内置" : " · bundled"))")
                             .font(.caption)
@@ -212,7 +241,7 @@ public struct GlobalSettingsView: View {
                         }
                     } label: {
                         HStack {
-                            Label(zh ? "在线更新汉化词库 (GitHub)" : "Update Dictionary from GitHub", systemImage: "arrow.triangle.2.circlepath")
+                            Label(zh ? "在线更新汉化 Antigravity 词库" : "Update Antigravity Dictionary", systemImage: "arrow.triangle.2.circlepath")
                             Spacer()
                             if updatingHansDict { ProgressView() }
                         }
@@ -220,7 +249,7 @@ public struct GlobalSettingsView: View {
                     .disabled(updatingHansDict)
 
                     if hansHasCache {
-                        Button(zh ? "恢复内置汉化词库" : "Reset to Bundled Dictionary", role: .destructive) {
+                        Button(zh ? "恢复内置 Antigravity 词库" : "Reset Antigravity Dictionary to Bundled", role: .destructive) {
                             state.resetAntigravityHansDictionary()
                             hansVersionLabel = AntigravityHansHelper.currentVersionLabel()
                             hansHasCache = AntigravityHansHelper.hasCachedUpdate()
@@ -277,35 +306,6 @@ public struct GlobalSettingsView: View {
                         .onChange(of: bgKeepAlive) { _, val in
                             state.setBackgroundKeepAlive(val)
                         }
-                }
-
-                Section(header: Text(zh ? "代理与订阅" : "Proxy & Subscriptions")) {
-                    Button {
-                        showSubscriptions = true
-                    } label: {
-                        HStack {
-                            Label(zh ? "代理订阅管理与测活筛选" : "Manage Subscriptions", systemImage: "list.bullet.rectangle")
-                            Spacer()
-                            Text("\(state.subscriptionList.count)")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                    }
-
-                    Button {
-                        Task {
-                            reconnectingProxy = true
-                            await state.reactivateProxyIfNeeded(force: true, reason: "manual")
-                            reconnectingProxy = false
-                        }
-                    } label: {
-                        HStack {
-                            Label(zh ? "重新激活内置代理" : "Reconnect Embedded Proxy", systemImage: "arrow.clockwise.circle")
-                            Spacer()
-                            if reconnectingProxy { ProgressView() }
-                        }
-                    }
-                    .disabled(reconnectingProxy)
                 }
 
                 Section(header: Text(zh ? "下载目录" : "Download Folder")) {
