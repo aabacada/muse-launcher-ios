@@ -3,7 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<string>zh-Hans</string>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<true/>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+	</array>
 	<key>CFBundleDisplayName</key>
 	<string>网页多开</string>
 	<key>CFBundleExecutable</key>
@@ -47,7 +53,11 @@
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
 	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>网页多开需要访问本地网络，以便连接您配置的局域网或本机独立代理（如 127.0.0.1 / 192.168.x.x）。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>网页多开需要相机权限，以便在网页中拍照并上传图片。</string>
 	<key>NSMicrophoneUsageDescription</key>

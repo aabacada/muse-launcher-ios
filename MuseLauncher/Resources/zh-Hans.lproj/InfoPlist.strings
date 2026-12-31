@@ -1,0 +1,8 @@
+"CFBundleDisplayName" = "网页多开";
+"CFBundleName" = "网页多开";
+"NSCameraUsageDescription" = "网页多开需要相机权限，以便在网页中拍照并上传图片。";
+"NSMicrophoneUsageDescription" = "网页多开需要麦克风权限，以便在网页语音通话或插件语音输入时使用。";
+"NSPhotoLibraryAddUsageDescription" = "网页多开需要相册写入权限，以便将下载的图片和视频保存到相册。";
+"NSPhotoLibraryUsageDescription" = "网页多开需要相册权限，以便选择账号头像及在网页中上传媒体文件。";
+"NSSpeechRecognitionUsageDescription" = "网页多开在插件请求语音输入时需要使用语音识别权限。";
+"NSLocalNetworkUsageDescription" = "网页多开需要访问本地网络，以便连接您配置的局域网或本机独立代理（如 127.0.0.1 / 192.168.x.x）。";

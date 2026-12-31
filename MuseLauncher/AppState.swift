@@ -85,6 +85,7 @@ public final class AppState: ObservableObject {
     // Navigation sheets
     @Published public var editingAccount: Account?
     @Published public var fingerprintEditingAccount: Account?
+    @Published public var selectableTextSheetContent: String?
     @Published public var showAddAccountSheet: Bool = false
     @Published public var showGlobalSettings: Bool = false
     @Published public var showDownloadsSheet: Bool = false

@@ -462,6 +462,11 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             // Always start lightweight Muse task probe so reply completions trigger the yellow dot.
             webView.evaluateJavaScript(TaskProbeHelper.buildStartScript(), completionHandler: nil)
 
+            // Inject "自由选词" option into Muse's native long-press menu.
+            if let selectScript = MuseTextSelectHelper.buildInjectScript(chinese: Strings.isZh(appState.languagePref)) {
+                webView.evaluateJavaScript(selectScript, completionHandler: nil)
+            }
+
             if let pool = appState.activeMergedPool, pool.memberAccountIds.contains(accountId) {
                 let early = MergedPoolBridgeHelper.buildEarlyNetworkSpyScript()
                 let start = MergedPoolBridgeHelper.buildStartBridgeScript(poolId: pool.id, poolName: pool.name, accountId: accountId)
@@ -576,11 +581,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
 
     private func buildEntry(for account: Account, rawProxy: String, proxySignature: String, initialURL: String) -> Entry {
         let dataStore = WKWebsiteDataStore(forIdentifier: account.dataStoreUUID)
-        if let proxyCfg = ProxyHelper.makeProxyConfiguration(forAccountId: account.id, from: rawProxy) {
-            dataStore.proxyConfigurations = [proxyCfg]
-        } else {
-            dataStore.proxyConfigurations = []
-        }
+        dataStore.proxyConfigurations = ProxyHelper.makeProxyConfigurations(forAccountId: account.id, from: rawProxy)
 
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = dataStore
@@ -622,6 +623,7 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseFuelNative"), name: "MuseFuelNative")
         ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseNotify"), name: "MuseNotify")
         ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseTranslate"), name: "MuseTranslate")
+        ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseTextSelect"), name: "MuseTextSelect")
         cfg.userContentController = ucc
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
@@ -664,7 +666,11 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
                     self.appState?.isExternalPage = ext
                     self.appState?.currentURL = urlStr
                 }
-                if MuseUrlHelper.isAntigravityPage(urlStr),
+                if MuseUrlHelper.isMusePage(urlStr),
+                   let appState = self.appState,
+                   let selectScript = MuseTextSelectHelper.buildInjectScript(chinese: Strings.isZh(appState.languagePref)) {
+                    view.evaluateJavaScript(selectScript, completionHandler: nil)
+                } else if MuseUrlHelper.isAntigravityPage(urlStr),
                    let appState = self.appState,
                    appState.antigravityHansEnabled,
                    let script = AntigravityHansHelper.buildInjectScript(
@@ -837,6 +843,12 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
             }
         case "MuseTranslate":
             handleTranslateMessage(accountId: accountId, dict: dict)
+        case "MuseTextSelect":
+            if let text = (dict["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                DispatchQueue.main.async {
+                    appState.selectableTextSheetContent = text
+                }
+            }
         default:
             break
         }

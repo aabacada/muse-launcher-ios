@@ -14,6 +14,7 @@ public struct MainContainerView: View {
     @State private var shareDownloadURL: URL?
 
     private enum MainSheetRoute: Identifiable {
+        case selectableText(String)
         case editingAccount(Account)
         case fingerprint(Account)
         case addAccount
@@ -30,6 +31,7 @@ public struct MainContainerView: View {
 
         var id: String {
             switch self {
+            case .selectableText: return "selectableText"
             case .editingAccount(let a): return "edit_\(a.id)"
             case .fingerprint(let a): return "fp_\(a.id)"
             case .addAccount: return "addAccount"
@@ -50,6 +52,7 @@ public struct MainContainerView: View {
     private var activeSheetBinding: Binding<MainSheetRoute?> {
         Binding(
             get: {
+                if let text = state.selectableTextSheetContent { return .selectableText(text) }
                 if let url = shareDownloadURL { return .shareDownload(url) }
                 if let acct = state.fingerprintEditingAccount { return .fingerprint(acct) }
                 if let acct = state.editingAccount { return .editingAccount(acct) }
@@ -67,6 +70,7 @@ public struct MainContainerView: View {
             },
             set: { next in
                 if next == nil {
+                    state.selectableTextSheetContent = nil
                     shareDownloadURL = nil
                     state.fingerprintEditingAccount = nil
                     state.editingAccount = nil
@@ -265,6 +269,10 @@ public struct MainContainerView: View {
         }
         .sheet(item: activeSheetBinding) { route in
             switch route {
+            case .selectableText(let text):
+                SelectableTextSheetView(text: text)
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: p)
             case .editingAccount(let acct):
                 AccountConfigView(account: acct)
                     .environmentObject(state)

@@ -19,12 +19,24 @@ public struct AccountConfigView: View {
     @State private var isProbing = false
     @State private var isTesting = false
     @State private var lastTestedProxy: String?
+    @State private var lastResolvedProxy: String?
     @State private var testResult: ProxyHelper.HealthCheckResult?
     @State private var saveError: String?
+    @State private var preferredScheme: ParsedProxy.Scheme = .mixed
+    @State private var proxyUsername: String = ""
+    @State private var proxyPassword: String = ""
+    @State private var showProxyAuth: Bool = false
 
     public init(account: Account) {
         _draft = State(initialValue: account)
         _tagsText = State(initialValue: account.tags.joined(separator: ", "))
+        let trimmed = account.proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, !ProxyNodeParser.isTunnelProxy(trimmed), let parsed = ProxyHelper.parse(trimmed) {
+            _preferredScheme = State(initialValue: parsed.scheme)
+            _proxyUsername = State(initialValue: parsed.username ?? "")
+            _proxyPassword = State(initialValue: parsed.password ?? "")
+            _showProxyAuth = State(initialValue: !(parsed.username ?? "").isEmpty)
+        }
     }
 
     public var body: some View {
@@ -132,11 +144,11 @@ public struct AccountConfigView: View {
                 Section(
                     header: Text(zh ? "独立代理" : "Per-Account Proxy"),
                     footer: Text(zh
-                        ? "留空跟随系统网络 / VPN。支持 http://、https://、socks5://，以及直贴 vless://、anytls://、trojan://、ss://、vmess://、hysteria2://、tuic:// 或 sing-box outbound JSON（{...}）。内置 sing-box 内核无需 VPN 权限，配置加密存于 Keychain，断线严格阻断防 IP 泄漏。修改后需测活通过才允许保存。"
-                        : "Leave blank to follow system/TUN network. Supports http://, https://, socks5://, plus direct vless://, anytls://, trojan://, ss://, vmess://, hysteria2://, tuic:// or sing-box outbound JSON ({...}). In-process sing-box needs no VPN entitlement, encrypts secrets in Keychain, and fails closed to prevent IP leaks. Changed proxies must pass health check before saving.")
+                        ? "留空跟随系统网络 / VPN。可直接输入本机或局域网 IP:端口（如 127.0.0.1:1999、192.168.1.10:7890），默认按 mixed://（HTTP/HTTPS + SOCKS5 混合）测活与联网；也支持 http://、https://、socks5://、vless://、anytls://、trojan://、ss://、vmess://、hysteria2://、tuic:// 或 sing-box outbound JSON（{...}）。使用局域网代理时请允许「本地网络」权限并在代理软件开启 Allow LAN。"
+                        : "Leave blank to follow system/TUN network. Enter local/LAN IP:port directly (e.g. 127.0.0.1:1999, 192.168.1.10:7890) for mixed:// (HTTP/HTTPS + SOCKS5); also supports http://, https://, socks5://, tunnel URIs, or sing-box outbound JSON ({...}). Allow Local Network permission and enable Allow LAN on your proxy.")
                 ) {
                     TextField(
-                        zh ? "代理地址 / 节点链接 / sing-box JSON" : "Proxy URL / Node URI / sing-box JSON",
+                        zh ? "127.0.0.1:1999 / 局域网 IP:端口 / 节点链接 / JSON" : "127.0.0.1:1999 / LAN IP:Port / Node URI / JSON",
                         text: $draft.proxy,
                         axis: .vertical
                     )
@@ -144,8 +156,13 @@ public struct AccountConfigView: View {
                     .font(.system(.footnote, design: .monospaced))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .onChange(of: draft.proxy) { _, _ in
+                    .onChange(of: draft.proxy) { _, newValue in
                         testResult = nil
+                        lastResolvedProxy = nil
+                        let t = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !ProxyNodeParser.isTunnelProxy(t), let parsed = ProxyHelper.parse(t), ProxyHelper.hasExplicitScheme(t) {
+                            preferredScheme = parsed.scheme
+                        }
                     }
 
                     // Live node summary preview for tunnel URIs / raw JSON
@@ -171,6 +188,8 @@ public struct AccountConfigView: View {
                                     .lineLimit(2)
                             }
                         }
+                    } else {
+                        proxyQuickControls(trimmedDraft: trimmedDraft, zh: zh)
                     }
 
                     HStack(spacing: 10) {
@@ -207,8 +226,12 @@ public struct AccountConfigView: View {
                         if !trimmedDraft.isEmpty {
                             Button(role: .destructive) {
                                 draft.proxy = ""
+                                proxyUsername = ""
+                                proxyPassword = ""
+                                preferredScheme = .mixed
                                 testResult = nil
                                 lastTestedProxy = nil
+                                lastResolvedProxy = nil
                             } label: {
                                 Text(zh ? "清空" : "Clear")
                                     .font(.caption)
@@ -354,16 +377,138 @@ public struct AccountConfigView: View {
         }
     }
 
+    @ViewBuilder
+    private func proxyQuickControls(trimmedDraft: String, zh: Bool) -> some View {
+        let activeScheme: ParsedProxy.Scheme = {
+            if !trimmedDraft.isEmpty, ProxyHelper.hasExplicitScheme(trimmedDraft), let parsed = ProxyHelper.parse(trimmedDraft) {
+                return parsed.scheme
+            }
+            return preferredScheme
+        }()
+        let schemeItems: [(ParsedProxy.Scheme, String)] = [
+            (.mixed, zh ? "混合自动" : "Mixed"),
+            (.http, "HTTP"),
+            (.https, "HTTPS"),
+            (.socks5, "SOCKS5")
+        ]
+
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(schemeItems, id: \.0) { scheme, label in
+                        let selected = activeScheme == scheme
+                        Button {
+                            preferredScheme = scheme
+                            if !trimmedDraft.isEmpty {
+                                draft.proxy = ProxyHelper.replacingScheme(trimmedDraft, with: scheme)
+                                testResult = nil
+                                lastTestedProxy = nil
+                                lastResolvedProxy = nil
+                            }
+                        } label: {
+                            Text(label)
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .foregroundColor(selected ? state.palette.accentText : state.palette.textPrimary)
+                                .background(Capsule().fill(selected ? state.palette.blue : state.palette.fillTertiary))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            DisclosureGroup(isExpanded: $showProxyAuth) {
+                VStack(spacing: 8) {
+                    TextField(zh ? "用户名（可选）" : "Username (Optional)", text: $proxyUsername)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(.footnote, design: .monospaced))
+                        .onChange(of: proxyUsername) { _, _ in
+                            syncProxyCredentials()
+                        }
+                    SecureField(zh ? "密码（可选）" : "Password (Optional)", text: $proxyPassword)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(.footnote, design: .monospaced))
+                        .onChange(of: proxyPassword) { _, _ in
+                            syncProxyCredentials()
+                        }
+                }
+                .padding(.top, 4)
+            } label: {
+                Text(zh ? "代理账号密码（可选）" : "Proxy Auth (Optional)")
+                    .font(.caption.weight(.medium))
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func syncProxyCredentials() {
+        let trimmed = draft.proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !ProxyNodeParser.isTunnelProxy(trimmed), ProxyHelper.parse(trimmed) != nil else {
+            return
+        }
+        draft.proxy = ProxyHelper.updatingCredentials(trimmed, username: proxyUsername, password: proxyPassword)
+        testResult = nil
+        lastTestedProxy = nil
+        lastResolvedProxy = nil
+    }
+
+    private func effectiveProxyInput(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if ProxyNodeParser.isTunnelProxy(trimmed) { return trimmed }
+        var result = trimmed
+        if !ProxyHelper.hasExplicitScheme(result) && preferredScheme != .mixed {
+            result = ProxyHelper.replacingScheme(result, with: preferredScheme)
+        } else {
+            result = ProxyHelper.normalize(result)
+        }
+        if !proxyUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            result = ProxyHelper.updatingCredentials(result, username: proxyUsername, password: proxyPassword)
+        }
+        return result
+    }
+
     private func probeLocalPorts() async {
         isProbing = true
         defer { isProbing = false }
+        let trimmed = draft.proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, !ProxyNodeParser.isTunnelProxy(trimmed), let parsed = ProxyHelper.parse(trimmed) {
+            if let proto = await ProxyProbe.detectProtocol(host: parsed.host, port: Int(parsed.port)) {
+                var detected = ProxyProbe.proxyUrlFor(port: Int(parsed.port), protocolName: proto, host: parsed.host)
+                if let u = parsed.username, !u.isEmpty {
+                    detected = ProxyHelper.updatingCredentials(detected, username: u, password: parsed.password ?? "")
+                }
+                draft.proxy = detected
+                if let p = ProxyHelper.parse(detected) {
+                    preferredScheme = p.scheme
+                }
+                await runProxyTest()
+                return
+            }
+            testResult = ProxyHelper.HealthCheckResult(
+                success: false, latencyMs: 0, protocolLabel: "PROBE", exitIp: nil,
+                errorMessage: Strings.t(
+                    "未在 \(parsed.host):\(parsed.port) 探测到 HTTP 或 SOCKS5 响应（请确认已允许「本地网络」且开启 Allow LAN）",
+                    "No HTTP/SOCKS5 response on \(parsed.host):\(parsed.port)",
+                    langPref: state.languagePref
+                )
+            )
+            return
+        }
         if let hit = await ProxyProbe.probeDefaultPorts() {
             draft.proxy = hit.proxyURL
+            if let p = ProxyHelper.parse(hit.proxyURL) {
+                preferredScheme = p.scheme
+            }
             await runProxyTest()
         } else {
             testResult = ProxyHelper.HealthCheckResult(
                 success: false, latencyMs: 0, protocolLabel: "LOCAL", exitIp: nil,
-                errorMessage: Strings.t("未探测到本机可用代理端口 (7890-7899/6152/1082)", "No local proxy port detected", langPref: state.languagePref)
+                errorMessage: Strings.t("未探测到本机可用代理端口 (7890-7899/1999/6152/1082)", "No local proxy port detected", langPref: state.languagePref)
             )
         }
     }
@@ -371,11 +516,14 @@ public struct AccountConfigView: View {
     private func runProxyTest() async {
         isTesting = true
         defer { isTesting = false }
-        let trimmed = draft.proxy.trimmingCharacters(in: .whitespacesAndNewlines)
-        let res = await ProxyHelper.testProxy(trimmed)
+        let candidate = effectiveProxyInput(draft.proxy)
+        let res = await ProxyHelper.testProxy(candidate)
         testResult = res
         if res.success {
-            lastTestedProxy = trimmed
+            lastTestedProxy = draft.proxy.trimmingCharacters(in: .whitespacesAndNewlines)
+            lastResolvedProxy = res.resolvedProxyURL
+        } else {
+            lastResolvedProxy = nil
         }
     }
 
@@ -397,7 +545,12 @@ public struct AccountConfigView: View {
         }
 
         draft.homeURL = normalizedHomeURL
-        draft.proxy = trimmedProxy.isEmpty ? "" : ProxyHelper.normalize(trimmedProxy)
+        if trimmedProxy.isEmpty {
+            draft.proxy = ""
+        } else {
+            let candidate = effectiveProxyInput(trimmedProxy)
+            draft.proxy = lastResolvedProxy ?? candidate
+        }
         draft.tags = tagsText
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

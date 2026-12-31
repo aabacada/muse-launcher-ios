@@ -3,9 +3,10 @@ import Network
 
 /// Local Clash/proxy port protocol prober matching upstream `ProxyProbe.java` + iOS common ports.
 public enum ProxyProbe {
+    public static let protocolMixed = "mixed"
     public static let protocolHTTP = "http"
     public static let protocolSOCKS5 = "socks5"
-    public static let defaultScanPorts: [Int] = Array(7890...7899) + [6152, 6153, 1082, 8888]
+    public static let defaultScanPorts: [Int] = Array(7890...7899) + [1999, 6152, 6153, 1082, 8888]
 
     public struct Result: Equatable {
         public let port: Int
@@ -16,11 +17,16 @@ public enum ProxyProbe {
         }
     }
 
-    public static func proxyUrlFor(port: Int, protocolName: String) -> String {
-        if protocolName == protocolSOCKS5 {
-            return "socks5://127.0.0.1:\(port)"
+    public static func proxyUrlFor(port: Int, protocolName: String, host: String = "127.0.0.1") -> String {
+        let formattedHost = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        switch protocolName {
+        case protocolMixed:
+            return "mixed://\(formattedHost):\(port)"
+        case protocolSOCKS5:
+            return "socks5://\(formattedHost):\(port)"
+        default:
+            return "http://\(formattedHost):\(port)"
         }
-        return "http://127.0.0.1:\(port)"
     }
 
     public static func protocolLabel(_ proxy: String?) -> String {
@@ -33,6 +39,7 @@ public enum ProxyProbe {
             return ProxyNodeParser.detectKind(trimmed).label
         }
         let lower = trimmed.lowercased()
+        if lower.hasPrefix("mixed://") { return "MIXED" }
         if lower.hasPrefix("socks5://") || lower.hasPrefix("socks://") { return "SOCKS5" }
         if lower.hasPrefix("socks4://") { return "SOCKS4" }
         if lower.hasPrefix("https://") { return "HTTPS" }
@@ -66,12 +73,12 @@ public enum ProxyProbe {
 
     public static func detectProtocol(host: String, port: Int) async -> String? {
         guard port > 0 && port <= 65535 else { return nil }
-        if await probeHTTP(host: host, port: UInt16(port)) {
-            return protocolHTTP
-        }
-        if await probeSOCKS5(host: host, port: UInt16(port)) {
-            return protocolSOCKS5
-        }
+        async let httpOk = probeHTTP(host: host, port: UInt16(port))
+        async let socksOk = probeSOCKS5(host: host, port: UInt16(port))
+        let (h, s) = await (httpOk, socksOk)
+        if h && s { return protocolMixed }
+        if h { return protocolHTTP }
+        if s { return protocolSOCKS5 }
         return nil
     }
 

@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: com.aabacada
   deploymentTarget:
     iOS: "17.0"
+  developmentLanguage: zh-Hans
   xcodeVersion: "16.0"
   createIntermediateGroups: true
   defaultConfig: Release
@@ -17,9 +18,9 @@ settings:
     SWIFT_VERSION: "5.9"
     SWIFT_STRICT_CONCURRENCY: minimal
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-    MARKETING_VERSION: "26.1230.1"
-    CURRENT_PROJECT_VERSION: "15"
-    DEVELOPMENT_LANGUAGE: en
+    MARKETING_VERSION: "26.1231.1"
+    CURRENT_PROJECT_VERSION: "16"
+    DEVELOPMENT_LANGUAGE: zh-Hans
     ENABLE_USER_SCRIPT_SANDBOXING: "NO"
     CLANG_ENABLE_MODULES: "YES"
     SWIFT_ENABLE_EXPLICIT_MODULES: "NO"
@@ -39,8 +40,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.aabacada.muselauncher
         PRODUCT_NAME: MuseLauncher
         INFOPLIST_FILE: MuseLauncher/Resources/Info.plist
-        MARKETING_VERSION: "26.1230.1"
-        CURRENT_PROJECT_VERSION: "15"
+        MARKETING_VERSION: "26.1231.1"
+        CURRENT_PROJECT_VERSION: "16"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1"

@@ -51,9 +51,46 @@ final class CoreModulesTests: XCTestCase {
     }
 
     func testProxyHelperAndProbe() {
-        XCTAssertEqual(ProxyHelper.normalize("127.0.0.1:7890"), "http://127.0.0.1:7890")
+        XCTAssertEqual(ProxyHelper.normalize("127.0.0.1:7890"), "mixed://127.0.0.1:7890")
+        XCTAssertEqual(ProxyHelper.normalize("127.0.0.1:1999"), "mixed://127.0.0.1:1999")
+        XCTAssertEqual(ProxyHelper.normalize("http://127.0.0.1:7890"), "http://127.0.0.1:7890")
         XCTAssertEqual(ProxyHelper.sanitizeForLog("http://u:p@1.2.3.4:3129"), "http://1.2.3.4:3129")
+        XCTAssertEqual(ProxyHelper.sanitizeForLog("mixed://u:p@192.168.1.10:7890"), "mixed://192.168.1.10:7890")
         XCTAssertEqual(ProxyHelper.sanitizeForLog(""), "(direct)")
+
+        let bareMixed = ProxyHelper.parse("127.0.0.1:1999")
+        XCTAssertEqual(bareMixed?.scheme, .mixed)
+        XCTAssertEqual(bareMixed?.host, "127.0.0.1")
+        XCTAssertEqual(bareMixed?.port, 1999)
+
+        let lanMixed = ProxyHelper.parse("mixed://alice:secret@192.168.1.10:7890")
+        XCTAssertEqual(lanMixed?.scheme, .mixed)
+        XCTAssertEqual(lanMixed?.host, "192.168.1.10")
+        XCTAssertEqual(lanMixed?.port, 7890)
+        XCTAssertEqual(lanMixed?.username, "alice")
+        XCTAssertEqual(lanMixed?.password, "secret")
+
+        let ipv6Mixed = ProxyHelper.parse("[::1]:1999")
+        XCTAssertEqual(ipv6Mixed?.scheme, .mixed)
+        XCTAssertEqual(ipv6Mixed?.host, "::1")
+        XCTAssertEqual(ipv6Mixed?.port, 1999)
+        XCTAssertEqual(ipv6Mixed?.normalizedURL, "mixed://[::1]:1999")
+
+        XCTAssertEqual(ProxyHelper.makeProxyConfigurations(from: "127.0.0.1:1999").count, 2)
+        XCTAssertEqual(ProxyHelper.makeProxyConfigurations(from: "socks5://127.0.0.1:1080").count, 1)
+
+        XCTAssertTrue(ProxyHelper.isLocalOrLANHost("127.0.0.1"))
+        XCTAssertTrue(ProxyHelper.isLocalOrLANHost("localhost"))
+        XCTAssertTrue(ProxyHelper.isLocalOrLANHost("192.168.1.10"))
+        XCTAssertTrue(ProxyHelper.isLocalOrLANHost("10.0.0.5"))
+        XCTAssertTrue(ProxyHelper.isLocalOrLANHost("172.16.0.2"))
+        XCTAssertTrue(ProxyHelper.isLocalOrLANHost("mac.local"))
+        XCTAssertFalse(ProxyHelper.isLocalOrLANHost("8.8.8.8"))
+        XCTAssertFalse(ProxyHelper.isLocalOrLANHost("example.com"))
+
+        XCTAssertEqual(ProxyHelper.replacingScheme("127.0.0.1:1999", with: .socks5), "socks5://127.0.0.1:1999")
+        XCTAssertEqual(ProxyHelper.updatingCredentials("mixed://192.168.1.10:7890", username: "u", password: "p"), "mixed://u:p@192.168.1.10:7890")
+        XCTAssertEqual(AccountBackup.stripProxyCredentials("mixed://u:p@192.168.1.10:7890"), "mixed://192.168.1.10:7890")
 
         let parsed = ProxyHelper.parse("socks5://alice:secret@127.0.0.1:1080")
         XCTAssertEqual(parsed?.scheme, .socks5)
@@ -65,7 +102,10 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertTrue(ProxyProbe.isHttpResponse(Data("HTTP/1.1 200 OK".utf8)))
         XCTAssertFalse(ProxyProbe.isHttpResponse(Data([0x05, 0x00])))
         XCTAssertTrue(ProxyProbe.isSocks5Reply(Data([0x05, 0x00])))
+        XCTAssertEqual(ProxyProbe.protocolLabel("mixed://127.0.0.1:1999"), "MIXED")
+        XCTAssertEqual(ProxyProbe.proxyUrlFor(port: 1999, protocolName: ProxyProbe.protocolMixed), "mixed://127.0.0.1:1999")
         XCTAssertEqual(ProxyProbe.proxyUrlFor(port: 7890, protocolName: ProxyProbe.protocolSOCKS5), "socks5://127.0.0.1:7890")
+        XCTAssertTrue(ProxyProbe.defaultScanPorts.contains(1999))
     }
 
     func testExitIpThemeLocaleUrlAndUpdater() {
@@ -815,7 +855,11 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertEqual(cn.evaluateRisk().tier, .high)
         XCTAssertGreaterThanOrEqual(cn.evaluateRisk().totalScore, 61)
 
-        XCTAssertTrue(AppUpdateHelper.isNewerVersion(remote: "v26.1230.1", current: "26.1229.3"))
+        XCTAssertTrue(AppUpdateHelper.isNewerVersion(remote: "v26.1231.1", current: "26.1230.1"))
+        if let museSelectJS = MuseTextSelectHelper.buildInjectScript(chinese: true) {
+            XCTAssertTrue(museSelectJS.contains("__webmultiMuseTextSelectInstalled"))
+            XCTAssertTrue(museSelectJS.contains("MuseTextSelect"))
+        }
         XCTAssertEqual(cn.shortBadgeText(zh: true), "🇨🇳 中国大陆")
 
         // 2-button language toggle preserves base region preset & shows badge suffix cleanly
