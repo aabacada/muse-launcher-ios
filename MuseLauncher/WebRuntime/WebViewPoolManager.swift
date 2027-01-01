@@ -57,6 +57,7 @@ private final class MuseSelectableWebView: WKWebView {
     }
 }
 
+@MainActor
 public final class WebViewPoolManager: NSObject, ObservableObject {
     public final class Entry {
         public let accountId: Int64
