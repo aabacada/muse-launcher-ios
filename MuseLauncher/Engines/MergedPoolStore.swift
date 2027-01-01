@@ -294,6 +294,11 @@ public final class MergedPoolStore {
         return count
     }
 
+    public func reloadFromDisk() {
+        pools = []
+        load()
+    }
+
     private func load() {
         guard let data = try? Data(contentsOf: fileURL),
               let env = try? JSONDecoder().decode(StorageEnvelope.self, from: data) else {

@@ -11,6 +11,52 @@ import Network
 /// - Login status detection via `hatch_sess` cookie
 /// - Theme, language, auto-approve, task probe, and merged-pool JS bridges
 @MainActor
+private final class MuseSelectableWebView: WKWebView {
+    var onRequestFreeTextSelect: ((String) -> Void)?
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == .context else { return }
+        let action = UIAction(
+            title: "自由选词",
+            image: UIImage(systemName: "text.viewfinder")
+        ) { [weak self] _ in
+            self?.extractAndEmitSelection()
+        }
+        let inlineMenu = UIMenu(title: "", options: .displayInline, children: [action])
+        if builder.menu(for: .standardEdit) != nil {
+            builder.insertSibling(inlineMenu, afterMenu: .standardEdit)
+        } else {
+            builder.insertChild(inlineMenu, atStartOfMenu: .root)
+        }
+    }
+
+    private func extractAndEmitSelection() {
+        let js = """
+        (function(){
+          try {
+            var s = window.getSelection ? String(window.getSelection()).trim() : '';
+            if (s) return s;
+            var el = document.activeElement;
+            if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && typeof el.selectionStart === 'number') {
+              return String(el.value || '').slice(el.selectionStart, el.selectionEnd).trim();
+            }
+          } catch (_) {}
+          return '';
+        })();
+        """
+        evaluateJavaScript(js) { [weak self] result, _ in
+            guard let text = (result as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else {
+                return
+            }
+            DispatchQueue.main.async {
+                self?.onRequestFreeTextSelect?(text)
+            }
+        }
+    }
+}
+
 public final class WebViewPoolManager: NSObject, ObservableObject {
     public final class Entry {
         public let accountId: Int64
@@ -626,7 +672,10 @@ public final class WebViewPoolManager: NSObject, ObservableObject {
         ucc.add(ScriptHandlerProxy(owner: self, accountId: account.id, channel: "MuseTextSelect"), name: "MuseTextSelect")
         cfg.userContentController = ucc
 
-        let wv = WKWebView(frame: .zero, configuration: cfg)
+        let wv = MuseSelectableWebView(frame: .zero, configuration: cfg)
+        wv.onRequestFreeTextSelect = { [weak self] text in
+            self?.appState?.selectableTextSheetContent = text
+        }
         wv.isOpaque = true
         wv.backgroundColor = appState?.effectiveIsDark == true ? UIColor(red: 0.07, green: 0.075, blue: 0.086, alpha: 1) : UIColor(red: 0.988, green: 0.988, blue: 0.988, alpha: 1)
         wv.allowsBackForwardNavigationGestures = true

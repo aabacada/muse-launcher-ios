@@ -553,7 +553,146 @@ public final class AccountsStore {
         }
     }
 
-    // MARK: - Global Settings
+    // MARK: - Global Settings & Full Backup Hooks
+
+    public struct GlobalSettingsSnapshot: Codable, Equatable {
+        public var isFullscreen: Bool
+        public var themeMode: String
+        public var languagePref: String
+        public var autoApproveLevel: Int
+        public var taskBoardEnabled: Bool
+        public var backgroundKeepAliveEnabled: Bool
+        public var startupMode: String
+        public var startupAccountId: Int64
+        public var antigravityHansEnabled: Bool
+        public var antigravityKeepEnglishLabels: Bool
+        public var blockWebRTC: Bool
+        public var githubHansEnabled: Bool
+        public var xSwipeBackEnabled: Bool
+        public var pageTranslateBilingual: Bool
+
+        public init(
+            isFullscreen: Bool = false,
+            themeMode: String = "system",
+            languagePref: String = LocaleHelper.langSystem,
+            autoApproveLevel: Int = 0,
+            taskBoardEnabled: Bool = false,
+            backgroundKeepAliveEnabled: Bool = false,
+            startupMode: String = AccountsStore.startupModeLastUsed,
+            startupAccountId: Int64 = 0,
+            antigravityHansEnabled: Bool = true,
+            antigravityKeepEnglishLabels: Bool = false,
+            blockWebRTC: Bool = true,
+            githubHansEnabled: Bool = true,
+            xSwipeBackEnabled: Bool = true,
+            pageTranslateBilingual: Bool = false
+        ) {
+            self.isFullscreen = isFullscreen
+            self.themeMode = themeMode
+            self.languagePref = languagePref
+            self.autoApproveLevel = autoApproveLevel
+            self.taskBoardEnabled = taskBoardEnabled
+            self.backgroundKeepAliveEnabled = backgroundKeepAliveEnabled
+            self.startupMode = startupMode
+            self.startupAccountId = startupAccountId
+            self.antigravityHansEnabled = antigravityHansEnabled
+            self.antigravityKeepEnglishLabels = antigravityKeepEnglishLabels
+            self.blockWebRTC = blockWebRTC
+            self.githubHansEnabled = githubHansEnabled
+            self.xSwipeBackEnabled = xSwipeBackEnabled
+            self.pageTranslateBilingual = pageTranslateBilingual
+        }
+    }
+
+    public func exportGlobalSettings() -> GlobalSettingsSnapshot {
+        GlobalSettingsSnapshot(
+            isFullscreen: isFullscreen,
+            themeMode: themeMode,
+            languagePref: languagePref,
+            autoApproveLevel: autoApproveLevel,
+            taskBoardEnabled: taskBoardEnabled,
+            backgroundKeepAliveEnabled: backgroundKeepAliveEnabled,
+            startupMode: startupMode,
+            startupAccountId: startupAccountId,
+            antigravityHansEnabled: antigravityHansEnabled,
+            antigravityKeepEnglishLabels: antigravityKeepEnglishLabels,
+            blockWebRTC: blockWebRTC,
+            githubHansEnabled: githubHansEnabled,
+            xSwipeBackEnabled: xSwipeBackEnabled,
+            pageTranslateBilingual: pageTranslateBilingual
+        )
+    }
+
+    public func applyGlobalSettings(_ s: GlobalSettingsSnapshot) {
+        isFullscreen = s.isFullscreen
+        themeMode = s.themeMode
+        languagePref = s.languagePref
+        autoApproveLevel = s.autoApproveLevel
+        taskBoardEnabled = s.taskBoardEnabled
+        backgroundKeepAliveEnabled = s.backgroundKeepAliveEnabled
+        startupMode = s.startupMode
+        startupAccountId = s.startupAccountId
+        antigravityHansEnabled = s.antigravityHansEnabled
+        antigravityKeepEnglishLabels = s.antigravityKeepEnglishLabels
+        blockWebRTC = s.blockWebRTC
+        githubHansEnabled = s.githubHansEnabled
+        xSwipeBackEnabled = s.xSwipeBackEnabled
+        pageTranslateBilingual = s.pageTranslateBilingual
+    }
+
+    public func mergeGroups(_ imported: [AccountGroup]) {
+        for g in imported {
+            let trimmedName = g.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !g.id.isEmpty, !trimmedName.isEmpty else { continue }
+            if let idx = groups.firstIndex(where: { $0.id == g.id }) {
+                groups[idx].name = trimmedName
+                groups[idx].icon = g.icon.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                groups.append(AccountGroup(id: g.id, name: trimmedName, icon: g.icon.trimmingCharacters(in: .whitespacesAndNewlines)))
+            }
+        }
+        saveGroups()
+    }
+
+    public func replaceAllAccountsAndGroups(accounts newAccounts: [Account], groups newGroups: [AccountGroup], currentId newCurrentId: Int64?) {
+        let newIds = Set(newAccounts.map(\.id))
+        if useKeychain {
+            for old in accounts where !newIds.contains(old.id) {
+                KeychainProxyCrypto.delete(accountId: old.id)
+            }
+        }
+        groups = newGroups
+        saveGroups()
+        let validGroupIds = Set(groups.map(\.id))
+        accounts = newAccounts.map { src in
+            var copy = src
+            if let gid = copy.groupId, !validGroupIds.contains(gid) {
+                copy.groupId = nil
+            }
+            return copy
+        }
+        if accounts.isEmpty {
+            let first = Account(id: 1, name: "Muse 1", avatar: "m", proxy: "")
+            accounts = [first]
+        }
+        let maxId = accounts.map(\.id).max() ?? 1
+        kv.set(maxId + 1, forKey: Self.keyNextId)
+        if let cid = newCurrentId, accounts.contains(where: { $0.id == cid }) {
+            currentId = cid
+        } else {
+            currentId = accounts[0].id
+        }
+        saveCurrentId()
+        saveList()
+    }
+
+    public func setAccountHasImage(id: Int64, hasImage: Bool) {
+        guard let idx = accounts.firstIndex(where: { $0.id == id }) else { return }
+        if accounts[idx].hasImage != hasImage {
+            accounts[idx].hasImage = hasImage
+            saveList()
+        }
+    }
 
     public var isFullscreen: Bool {
         get { kv.bool(forKey: Self.keyFullscreen) ?? false }

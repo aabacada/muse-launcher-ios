@@ -17,6 +17,7 @@ public struct GlobalSettingsView: View {
     @State private var pendingImportAccounts: [Account]?
     @State private var pendingImportSummary: AccountBackup.ImportSummary?
     @State private var showImportConfirm = false
+    @State private var showBackupSync = false
     @State private var showSubscriptions = false
     @State private var checkingUpdate = false
     @State private var updatingHansDict = false
@@ -328,22 +329,26 @@ public struct GlobalSettingsView: View {
                 }
 
                 Section(
-                    header: Text(zh ? "账号备份与恢复" : "Backup & Restore"),
+                    header: Text(zh ? "数据备份与同步" : "Backup & Sync"),
                     footer: Text(zh
-                        ? "默认导出不包含代理账密。导入按 ID 原地更新，避免重复建号。"
-                        : "Exports exclude proxy credentials by default. Imports upsert idempotently by account ID.")
+                        ? "支持全量导出/导入 .zip 备份包（含账号、分组、头像、设置、代理订阅、书签、共享区、融合池、工作流、插件与可选 Cookie），支持 AES-256 加密及 WebDAV 云端自动备份。"
+                        : "Full .zip backup/restore with optional AES-256 encryption, cookies, and WebDAV cloud sync.")
                 ) {
-                    Toggle(zh ? "导出时包含代理账密（敏感）" : "Include proxy credentials on export", isOn: $includeCredsInBackup)
-                        .tint(state.palette.green)
+                    Button {
+                        showBackupSync = true
+                    } label: {
+                        Label(zh ? "全量数据备份与 WebDAV 云同步" : "Full Backup & WebDAV Sync", systemImage: "icloud.and.arrow.up.fill")
+                    }
+
                     Button {
                         exportBackup()
                     } label: {
-                        Label(zh ? "导出账号 JSON 备份" : "Export Accounts JSON", systemImage: "square.and.arrow.up")
+                        Label(zh ? "快捷导出账号 JSON 备份" : "Quick Export Accounts JSON", systemImage: "square.and.arrow.up")
                     }
                     Button {
                         showImportPicker = true
                     } label: {
-                        Label(zh ? "导入账号 JSON 备份" : "Import Accounts JSON", systemImage: "square.and.arrow.down")
+                        Label(zh ? "快捷导入账号 JSON 备份" : "Quick Import Accounts JSON", systemImage: "square.and.arrow.down")
                     }
                 }
 
@@ -385,6 +390,11 @@ public struct GlobalSettingsView: View {
                 hansHasCache = AntigravityHansHelper.hasCachedUpdate()
                 ghDictVersionLabel = GitHubChineseHelper.currentVersionLabel()
                 ghDictHasCache = GitHubChineseHelper.hasCachedUpdate()
+            }
+            .sheet(isPresented: $showBackupSync) {
+                BackupSyncView()
+                    .environmentObject(state)
+                    .appleSheetChrome(palette: state.palette)
             }
             .sheet(isPresented: $showSubscriptions) {
                 SubscriptionPickerView()

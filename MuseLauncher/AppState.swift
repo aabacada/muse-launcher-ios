@@ -25,7 +25,9 @@ public final class AppState: ObservableObject {
     public let pluginManager = PluginManager()
     public let downloadManager = MediaDownloadManager()
     public let webViewPool = WebViewPoolManager()
+    public let webdavStore = WebDAVConfigStore()
     private var downloadManagerCancellable: AnyCancellable?
+    private var autoBackupTask: Task<Void, Never>?
 
     @Published public var accounts: [Account] = []
     @Published public var accountGroups: [AccountGroup] = []
@@ -206,6 +208,11 @@ public final class AppState: ObservableObject {
         if AppUpdateHelper.shouldAutoCheck(lastCheckTimestamp: store.lastUpdateCheckTimestamp) {
             Task { await checkForUpdates(manual: false) }
         }
+
+        // Run time-based WebDAV auto-backup silently if configured.
+        if WebDAVClient.shouldAutoBackup(config: webdavStore.load()) {
+            Task { await performWebDAVAutoBackupIfNeeded(trigger: "launch") }
+        }
     }
 
     public func switchAccount(id: Int64, targetURL: String? = nil) {
@@ -309,6 +316,92 @@ public final class AppState: ObservableObject {
                 currentURL = updated.homeURL
                 isExternalPage = false
             }
+        }
+        scheduleWebDAVAccountChangeBackup()
+    }
+
+    public func createFullBackupArchive(options: FullBackupOptions) async throws -> URL {
+        let cookies: [Int64: [[String: Any]]] = options.includeCookies
+            ? await FullBackupManager.collectCookies(for: accounts)
+            : [:]
+        return try FullBackupManager.exportFullBackup(
+            accountsStore: store,
+            bookmarksStore: bookmarksStore,
+            subscriptionStore: subscriptions,
+            avatarStore: AvatarStore.shared,
+            options: options,
+            cookiesByAccountId: cookies
+        )
+    }
+
+    public func reloadAllStateAfterRestore(restoredCookies: [Int64: [[String: Any]]] = [:]) async {
+        AvatarStore.shared.clearMemoryCache()
+        accounts = store.accounts
+        accountGroups = store.groups
+        bookmarks = bookmarksStore.bookmarks
+        subscriptionList = subscriptions.subscriptions
+        mergedPools.reloadFromDisk()
+        pools = mergedPools.pools
+        installedPlugins = pluginManager.listInstalled()
+
+        themeMode = store.themeMode
+        languagePref = store.languagePref
+        startupMode = store.startupMode
+        startupAccountId = store.startupAccountId
+        blockWebRTC = store.blockWebRTC
+        antigravityHansEnabled = store.antigravityHansEnabled
+        antigravityKeepEnglishLabels = store.antigravityKeepEnglishLabels
+        githubHansEnabled = store.githubHansEnabled
+        xSwipeBackEnabled = store.xSwipeBackEnabled
+        pageTranslateBilingual = store.pageTranslateBilingual
+        isFullscreen = store.isFullscreen
+
+        webViewPool.destroyAllWebViews()
+        if !restoredCookies.isEmpty {
+            await FullBackupManager.restoreCookies(restoredCookies, accounts: accounts)
+        }
+        EmbeddedProxyRuntime.shared.sync(accounts: accounts)
+
+        if let first = accounts.first(where: { $0.id == store.currentId }) ?? accounts.first {
+            currentAccountId = first.id
+            store.setCurrentId(first.id)
+            if !isBlankStartScreen {
+                currentURL = first.homeURL
+                _ = webViewPool.webView(for: first)
+                webViewPool.syncNavigationStateToAppState(accountId: first.id)
+            }
+        }
+    }
+
+    public func scheduleWebDAVAccountChangeBackup() {
+        let cfg = webdavStore.load()
+        guard cfg.autoBackupEnabled, cfg.autoFrequency == .onAccountChange, cfg.isConfigured else { return }
+        autoBackupTask?.cancel()
+        autoBackupTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.performWebDAVAutoBackupIfNeeded(trigger: "account_change")
+        }
+    }
+
+    public func performWebDAVAutoBackupIfNeeded(trigger: String) async {
+        var cfg = webdavStore.load()
+        guard cfg.autoBackupEnabled, cfg.isConfigured else { return }
+        if trigger == "launch" && !WebDAVClient.shouldAutoBackup(config: cfg) { return }
+        do {
+            let options = FullBackupOptions(
+                includeProxyCredentials: cfg.includeProxyCredentials,
+                includeCookies: cfg.includeCookies,
+                password: cfg.backupPassword.isEmpty ? nil : cfg.backupPassword
+            )
+            let url = try await createFullBackupArchive(options: options)
+            defer { try? FileManager.default.removeItem(at: url) }
+            try await WebDAVClient.uploadBackup(localFileURL: url, fileName: url.lastPathComponent, config: cfg)
+            await WebDAVClient.pruneOldBackups(config: cfg)
+            cfg.lastBackupTimestamp = Date().timeIntervalSince1970
+            webdavStore.save(cfg)
+        } catch {
+            // Silent on background auto-backup so normal browsing is never interrupted.
         }
     }
 

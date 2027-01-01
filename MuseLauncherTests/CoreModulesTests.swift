@@ -855,7 +855,7 @@ final class CoreModulesTests: XCTestCase {
         XCTAssertEqual(cn.evaluateRisk().tier, .high)
         XCTAssertGreaterThanOrEqual(cn.evaluateRisk().totalScore, 61)
 
-        XCTAssertTrue(AppUpdateHelper.isNewerVersion(remote: "v26.1231.1", current: "26.1230.1"))
+        XCTAssertTrue(AppUpdateHelper.isNewerVersion(remote: "v27.0101.1", current: "26.1231.1"))
         if let museSelectJS = MuseTextSelectHelper.buildInjectScript(chinese: true) {
             XCTAssertTrue(museSelectJS.contains("__webmultiMuseTextSelectInstalled"))
             XCTAssertTrue(museSelectJS.contains("MuseTextSelect"))
@@ -931,5 +931,183 @@ final class CoreModulesTests: XCTestCase {
         let legacyDecoded = AccountJsonCodec.fromJsonOrNull(legacyJSON)
         XCTAssertEqual(legacyDecoded?.count, 1)
         XCTAssertNil(legacyDecoded?.first?.fingerprint)
+    }
+
+    func testTextSegmentationBigBang() {
+        let sample = "Alfie 的账号是 @alfiecg_dev，访问 https://github.com/aabacada/muse-launcher-ios 查看 v27.0101.1 与 127.0.0.1:1999\n第二行测试"
+        let words = TextSegmentationHelper.tokenize(sample, granularity: .word)
+        let texts = words.map(\.text)
+        XCTAssertTrue(texts.contains("@alfiecg_dev"))
+        XCTAssertTrue(texts.contains("https://github.com/aabacada/muse-launcher-ios"))
+        XCTAssertTrue(texts.contains("v27.0101.1"))
+        XCTAssertTrue(texts.contains("127.0.0.1:1999"))
+
+        // Character granularity explodes every non-whitespace character
+        let chars = TextSegmentationHelper.tokenize("你好 AI", granularity: .character)
+        XCTAssertEqual(chars.map(\.text), ["你", "好", "A", "I"])
+
+        // Smart spacing inserts spaces only between adjacent Latin/number tokens and preserves newlines
+        let tokens = [
+            TextSegmentationHelper.Token(id: 0, text: "SideStore", paragraphIndex: 0),
+            TextSegmentationHelper.Token(id: 1, text: "+", paragraphIndex: 0),
+            TextSegmentationHelper.Token(id: 2, text: "LiveContainer", paragraphIndex: 0),
+            TextSegmentationHelper.Token(id: 3, text: "你好", paragraphIndex: 1),
+            TextSegmentationHelper.Token(id: 4, text: "世界", paragraphIndex: 1)
+        ]
+        XCTAssertEqual(
+            TextSegmentationHelper.assemble(tokens: tokens, selectedIds: Set([0, 1, 2, 3, 4]), smartSpacing: true),
+            "SideStore + LiveContainer\n你好世界"
+        )
+        XCTAssertEqual(
+            TextSegmentationHelper.assemble(tokens: tokens, selectedIds: Set([0, 1, 2]), smartSpacing: false),
+            "SideStore+LiveContainer"
+        )
+    }
+
+    func testFullBackupExportInspectRestoreAndEncryption() throws {
+        let fm = FileManager.default
+        let srcDir = fm.temporaryDirectory.appendingPathComponent("muse_bk_src_\(UUID().uuidString)", isDirectory: true)
+        let dstDir = fm.temporaryDirectory.appendingPathComponent("muse_bk_dst_\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: srcDir)
+            try? fm.removeItem(at: dstDir)
+        }
+
+        let srcKV = InMemoryKeyValueStore()
+        let srcAccounts = AccountsStore(store: srcKV, useKeychain: false)
+        let grp = srcAccounts.addGroup(name: "工作", icon: "briefcase")
+        let acct2 = srcAccounts.addAccount(name: "X Work", avatar: "X", proxy: "http://alice:pw@1.2.3.4:8080", tags: ["x"], homeURL: "https://x.com/", groupId: grp.id)
+        srcAccounts.themeMode = "dark"
+        srcAccounts.pageTranslateBilingual = true
+
+        let srcBookmarks = BookmarksStore(store: srcKV)
+        srcBookmarks.add(title: "GitHub", url: "https://github.com/")
+
+        let srcSubs = SubscriptionStore(baseDir: srcDir, useKeychain: false)
+        srcSubs.addSubscription(name: "Main Sub", url: "https://example.com/sub")
+
+        let srcAvatars = AvatarStore(baseDir: srcDir)
+
+        // 1. Encrypted export
+        let encURL = try FullBackupManager.exportFullBackup(
+            accountsStore: srcAccounts,
+            bookmarksStore: srcBookmarks,
+            subscriptionStore: srcSubs,
+            avatarStore: srcAvatars,
+            appSupportDir: srcDir,
+            appVersion: "27.0101.1",
+            options: FullBackupOptions(includeProxyCredentials: true, includeCookies: false, password: "secret-password-123")
+        )
+        defer { try? fm.removeItem(at: encURL) }
+
+        let inspected = try FullBackupManager.inspectBackup(at: encURL)
+        XCTAssertTrue(inspected.manifest.encrypted)
+        XCTAssertEqual(inspected.manifest.accountCount, 2)
+        XCTAssertEqual(inspected.manifest.groupCount, 1)
+        XCTAssertEqual(inspected.manifest.bookmarkCount, 1)
+        XCTAssertEqual(inspected.manifest.subscriptionCount, 1)
+
+        // 2. Wrong password fails without mutating destination store
+        let dstKV = InMemoryKeyValueStore()
+        let dstAccounts = AccountsStore(store: dstKV, useKeychain: false)
+        let dstBookmarks = BookmarksStore(store: dstKV)
+        let dstSubs = SubscriptionStore(baseDir: dstDir, useKeychain: false)
+        let dstAvatars = AvatarStore(baseDir: dstDir)
+
+        XCTAssertThrowsError(try FullBackupManager.restoreFullBackup(
+            from: encURL,
+            password: "wrong-password",
+            strategy: .overwrite,
+            accountsStore: dstAccounts,
+            bookmarksStore: dstBookmarks,
+            subscriptionStore: dstSubs,
+            avatarStore: dstAvatars,
+            appSupportDir: dstDir
+        ))
+        XCTAssertEqual(dstAccounts.accounts.count, 1)
+
+        // 3. Correct password overwrites cleanly
+        let (summary, _) = try FullBackupManager.restoreFullBackup(
+            from: encURL,
+            password: "secret-password-123",
+            strategy: .overwrite,
+            accountsStore: dstAccounts,
+            bookmarksStore: dstBookmarks,
+            subscriptionStore: dstSubs,
+            avatarStore: dstAvatars,
+            appSupportDir: dstDir
+        )
+        XCTAssertEqual(summary.accountsCount, 2)
+        XCTAssertEqual(dstAccounts.groups.first?.name, "工作")
+        XCTAssertEqual(dstAccounts.findById(acct2.id)?.proxy, "http://alice:pw@1.2.3.4:8080")
+        XCTAssertEqual(dstAccounts.themeMode, "dark")
+        XCTAssertTrue(dstAccounts.pageTranslateBilingual)
+        XCTAssertEqual(dstBookmarks.bookmarks.count, 1)
+        XCTAssertEqual(dstSubs.subscriptions.count, 1)
+
+        // 4. Smart merge keeps existing local-only account & bookmark
+        let extra = dstAccounts.addAccount(name: "Local Only", avatar: "L", proxy: "")
+        dstBookmarks.add(title: "Local Site", url: "https://example.org/")
+        let _ = try FullBackupManager.restoreFullBackup(
+            from: encURL,
+            password: "secret-password-123",
+            strategy: .merge,
+            accountsStore: dstAccounts,
+            bookmarksStore: dstBookmarks,
+            subscriptionStore: dstSubs,
+            avatarStore: dstAvatars,
+            appSupportDir: dstDir
+        )
+        XCTAssertNotNil(dstAccounts.findById(extra.id))
+        XCTAssertEqual(dstBookmarks.bookmarks.count, 2)
+    }
+
+    func testWebDAVPresetsURLAndPropfindXML() {
+        XCTAssertEqual(WebDAVPreset.opendrive.title, "OpenDrive")
+        XCTAssertEqual(WebDAVPreset.opendrive.defaultServerURL, "https://webdav.opendrive.com")
+        XCTAssertEqual(
+            WebDAVClient.normalizedDirectoryURL(serverURL: "https://webdav.opendrive.com", remoteDirectory: "/MuseLauncherBackup/")?.absoluteString,
+            "https://webdav.opendrive.com/MuseLauncherBackup/"
+        )
+        XCTAssertEqual(
+            WebDAVClient.remoteFileURL(serverURL: "https://dav.jianguoyun.com/dav/", remoteDirectory: "MuseLauncherBackup", fileName: "backup.zip")?.absoluteString,
+            "https://dav.jianguoyun.com/dav/MuseLauncherBackup/backup.zip"
+        )
+
+        let xml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <D:multistatus xmlns:D="DAV:">
+          <D:response>
+            <D:href>/MuseLauncherBackup/</D:href>
+            <D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat>
+          </D:response>
+          <D:response>
+            <D:href>/MuseLauncherBackup/MuseBackup-old.zip</D:href>
+            <D:propstat><D:prop>
+              <D:getcontentlength>1024</D:getcontentlength>
+              <D:getlastmodified>Tue, 30 Dec 2026 10:00:00 GMT</D:getlastmodified>
+              <D:resourcetype/>
+            </D:prop></D:propstat>
+          </D:response>
+          <D:response>
+            <D:href>/MuseLauncherBackup/MuseBackup-new.zip</D:href>
+            <D:propstat><D:prop>
+              <D:getcontentlength>2048</D:getcontentlength>
+              <D:getlastmodified>Fri, 01 Jan 2027 04:00:00 GMT</D:getlastmodified>
+              <D:resourcetype/>
+            </D:prop></D:propstat>
+          </D:response>
+          <D:response>
+            <D:href>/MuseLauncherBackup/readme.txt</D:href>
+            <D:propstat><D:prop><D:getcontentlength>10</D:getcontentlength><D:resourcetype/></D:prop></D:propstat>
+          </D:response>
+        </D:multistatus>
+        """
+        let baseURL = URL(string: "https://webdav.opendrive.com/MuseLauncherBackup/")!
+        let parsed = WebDAVClient.parsePropfindXML(Data(xml.utf8), baseURL: baseURL)
+        XCTAssertEqual(parsed.map(\.name), ["MuseBackup-new.zip", "MuseBackup-old.zip"])
+        XCTAssertEqual(parsed.map(\.sizeBytes), [2048, 1024])
     }
 }

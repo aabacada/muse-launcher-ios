@@ -127,6 +127,35 @@ public final class BookmarksStore {
         }
     }
 
+    public func replaceAll(_ items: [Bookmark]) {
+        bookmarks = items.compactMap { item in
+            guard let normalized = MuseUrlHelper.normalizeUserInputURL(item.url) else { return nil }
+            let trimmedTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Bookmark(
+                id: item.id,
+                title: trimmedTitle.isEmpty ? MuseUrlHelper.shortSiteLabel(for: normalized) : trimmedTitle,
+                url: normalized,
+                createdAt: item.createdAt
+            )
+        }
+        save()
+    }
+
+    public func merge(_ items: [Bookmark]) {
+        for item in items {
+            guard let normalized = MuseUrlHelper.normalizeUserInputURL(item.url) else { continue }
+            let trimmedTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let finalTitle = trimmedTitle.isEmpty ? MuseUrlHelper.shortSiteLabel(for: normalized) : trimmedTitle
+            if let idx = bookmarks.firstIndex(where: { $0.id == item.id || $0.url == normalized }) {
+                bookmarks[idx].title = finalTitle
+                bookmarks[idx].url = normalized
+            } else {
+                bookmarks.append(Bookmark(id: item.id, title: finalTitle, url: normalized, createdAt: item.createdAt))
+            }
+        }
+        save()
+    }
+
     public func move(fromOffsets source: IndexSet, toOffset destination: Int) {
         var copy = bookmarks
         let moving = source.sorted().map { copy[$0] }

@@ -450,6 +450,28 @@ public final class SubscriptionStore {
         save()
     }
 
+    public func replaceAll(_ items: [ProxySubscription]) {
+        let keepIds = Set(items.map(\.id))
+        if useKeychain {
+            for old in subscriptions where !keepIds.contains(old.id) {
+                KeychainProxyCrypto.deleteSubscriptionURL(id: old.id)
+            }
+        }
+        subscriptions = items
+        save()
+    }
+
+    public func merge(_ items: [ProxySubscription]) {
+        for sub in items {
+            if let idx = subscriptions.firstIndex(where: { $0.id == sub.id || (!sub.url.isEmpty && $0.url == sub.url) }) {
+                subscriptions[idx] = sub
+            } else {
+                subscriptions.append(sub)
+            }
+        }
+        save()
+    }
+
     @discardableResult
     public func refreshSubscription(id: String, proxy: String?, accountId: Int64?) async throws -> Int {
         guard let sub = subscriptions.first(where: { $0.id == id }) else {
